@@ -8,7 +8,7 @@
    does is let the app notice a second editor before the two of them start
    taking turns overwriting each other, and say who the other one is.
 
-   The lock is a sidecar beside the document, `~<name>.lck`, holding
+   The lock is a hidden sidecar beside the document, `.~<name>.lck`, holding
    `user@host:pid` and the time it was taken. That shape is borrowed from
    KiCad, LibreOffice and Emacs, which all record the holder rather than merely
    the fact of a lock -- without an owner there is no way to tell a live editor

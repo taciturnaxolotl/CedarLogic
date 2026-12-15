@@ -12,16 +12,33 @@
 #include <wx/process.h>
 #include <wx/datetime.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace {
 
-// `~<name>.lck` beside the document, the convention KiCad uses. Beside it, not
-// in the user's data directory, because the point is to be visible to the OTHER
-// person editing the same file on a shared drive.
-wxString lockPathFor(const std::string& path) {
+// Hidden so nobody attaches it instead of the circuit. Releases up to 3.4 wrote
+// the visible "~" form; still read so those copies and their crashes are seen.
+const char* const kPrefix = ".~";
+const char* const kLegacyPrefix = "~";
+
+// Beside the document, so other machines on a shared drive see it.
+wxString lockPathFor(const std::string& path, const char* prefix = kPrefix) {
 	wxFileName file(path);
 	if (!file.IsOk() || file.GetFullName().empty()) return "";
-	file.SetFullName("~" + file.GetFullName() + ".lck");
+	file.SetFullName(prefix + file.GetFullName() + ".lck");
 	return file.GetFullPath();
+}
+
+void hide(const wxString& path) {
+#ifdef _WIN32
+	const DWORD attrs = GetFileAttributesW(path.wc_str());
+	if (attrs != INVALID_FILE_ATTRIBUTES)
+		SetFileAttributesW(path.wc_str(), attrs | FILE_ATTRIBUTE_HIDDEN);
+#else
+	(void)path;   // the leading dot does it
+#endif
 }
 
 wxString ownerTag() {
@@ -29,14 +46,7 @@ wxString ownerTag() {
 	                        (long)wxGetProcessId());
 }
 
-}  // namespace
-
-FileLock::~FileLock() {
-	release();
-}
-
-std::string FileLock::heldBy(const std::string& path) {
-	const wxString lock = lockPathFor(path);
+std::string holderOf(const wxString& lock) {
 	if (lock.empty() || !wxFileName::FileExists(lock)) return "";
 
 	wxTextFile file;
@@ -48,18 +58,31 @@ std::string FileLock::heldBy(const std::string& path) {
 	const wxString host = owner.AfterFirst('@').BeforeLast(':');
 	const long pid = wxAtol(owner.AfterLast(':'));
 
-	// Ours, and the process is gone: the session that took it crashed. Clear it
-	// rather than making the user hunt down a file they cannot interpret --
-	// which is the single loudest complaint on KiCad's tracker about this exact
-	// mechanism.
-	if (host == wxGetHostName() && pid > 0 && !wxProcess::Exists((int)pid)) {
-		wxRemoveFile(lock);
-		return "";
+	if (host == wxGetHostName() && pid > 0) {
+		if (pid == (long)wxGetProcessId()) return "";   // reopening our own document
+		if (!wxProcess::Exists((int)pid)) {             // a crashed session's: clear it
+			wxRemoveFile(lock);
+			return "";
+		}
 	}
 
 	wxString who = owner.BeforeFirst(':');   // user@host, the pid means nothing
 	if (!taken.empty()) who += " since " + taken;
 	return who.ToStdString();
+}
+
+}  // namespace
+
+FileLock::~FileLock() {
+	release();
+}
+
+std::string FileLock::heldBy(const std::string& path) {
+	for (const char* prefix : {kPrefix, kLegacyPrefix}) {
+		const std::string who = holderOf(lockPathFor(path, prefix));
+		if (!who.empty()) return who;
+	}
+	return "";
 }
 
 void FileLock::acquire(const std::string& path) {
@@ -68,17 +91,15 @@ void FileLock::acquire(const std::string& path) {
 	const wxString lock = lockPathFor(path);
 	if (lock.empty()) return;
 
+	if (wxFileName::FileExists(lock)) wxRemoveFile(lock);   // one path: always create
 	wxTextFile file;
-	if (wxFileName::FileExists(lock)) {
-		if (!file.Open(lock)) return;
-		file.Clear();
-	} else if (!file.Create(lock)) {
+	if (!file.Create(lock))
 		return;   // read-only media, or a directory we cannot write: no lock
-	}
 	file.AddLine(ownerTag());
 	file.AddLine(wxDateTime::Now().Format("%Y-%m-%d %H:%M"));
 	file.Write();
 	file.Close();
+	hide(lock);
 
 	lockPath = lock.ToStdString();
 }
