@@ -757,7 +757,8 @@ bool MainFrame::loadCircuitFile( string fileName, bool asCopy ){
 	recoveredUnsaved = false;
 	// Not in a headless render: that is a read-only pass over the file, and
 	// taking the lock there would stomp on whoever actually has it open.
-	if (!asCopy && !renderMode().headlessRender) documentLock.acquire(fileName);
+	if (asCopy) documentLock.release();   // the previous document is closed either way
+	else if (!renderMode().headlessRender) documentLock.acquire(fileName);
 	this->SetTitle(VERSION_TITLE() + " - " +
 	               (asCopy ? wxFileName(path).GetFullName() + " (copy)" : path));
 	// Clear the queues under the lock -- the logic thread drains dGUItoLOGIC

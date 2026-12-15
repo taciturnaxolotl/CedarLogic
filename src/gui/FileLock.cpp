@@ -11,6 +11,7 @@
 #include <wx/utils.h>
 #include <wx/process.h>
 #include <wx/datetime.h>
+#include <wx/log.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -48,6 +49,7 @@ wxString ownerTag() {
 
 std::string holderOf(const wxString& lock) {
 	if (lock.empty() || !wxFileName::FileExists(lock)) return "";
+	wxLogNull quiet;   // an unreadable lock is no lock, not an error dialog
 
 	wxTextFile file;
 	if (!file.Open(lock)) return "";
@@ -91,7 +93,12 @@ void FileLock::acquire(const std::string& path) {
 	const wxString lock = lockPathFor(path);
 	if (lock.empty()) return;
 
-	if (wxFileName::FileExists(lock)) wxRemoveFile(lock);   // one path: always create
+	wxLogNull quiet;   // read-only folders are common (lab shares); fail silently
+	// Also drops an old-format lock, which "Open Anyway" means to take over.
+	for (const char* prefix : {kPrefix, kLegacyPrefix}) {
+		const wxString stale = lockPathFor(path, prefix);
+		if (wxFileName::FileExists(stale)) wxRemoveFile(stale);
+	}
 	wxTextFile file;
 	if (!file.Create(lock))
 		return;   // read-only media, or a directory we cannot write: no lock
@@ -106,6 +113,7 @@ void FileLock::acquire(const std::string& path) {
 
 void FileLock::release() {
 	if (lockPath.empty()) return;
+	wxLogNull quiet;   // already gone (synced away, drive pulled) is fine
 	wxRemoveFile(lockPath);
 	lockPath.clear();
 }
