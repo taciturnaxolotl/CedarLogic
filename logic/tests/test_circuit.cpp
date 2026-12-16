@@ -408,6 +408,33 @@ TEST_CASE("FROM/TO named junctions bridge only wires that share an ID") {
 	CHECK(toWireState("netB") == HI_Z); // different ID -> isolated, floats
 }
 
+// A new junction gate starts with an empty name before joining "NONE", and
+// leaving that never-joined empty name took a use off a real net named "",
+// deleting it under the gates that were on it.
+TEST_CASE("a new junction gate leaves an empty-named net alone") {
+	Circuit c;
+	IDType from = c.newGate("FROM");
+	c.setGateParameter(from, "JUNCTION_ID", "");
+	IDType drv = makeDriver(c, 1), wSrc = c.newWire(), wDst = c.newWire();
+	c.connectGateOutput(drv, "OUT_0", wSrc);
+	c.connectGateInput(from, "IN", wSrc);
+	stepN(c, 3);
+
+	IDType to = c.newGate("TO");
+	c.setGateParameter(to, "JUNCTION_ID", "");
+	c.connectGateInput(to, "IN", wDst);
+	stepN(c, 5);
+	CHECK(c.getWireState(wDst) == ONE);
+
+	// Both gates count as users: removing one must leave the other's net in place.
+	IDType other = c.newGate("TO"), wOther = c.newWire();
+	c.setGateParameter(other, "JUNCTION_ID", "");
+	c.connectGateInput(other, "IN", wOther);
+	c.deleteGate(to);
+	stepN(c, 5);
+	CHECK(c.getWireState(wOther) == ONE);
+}
+
 TEST_CASE("BUS_END bridges each bus line independently") {
 	// BUS_END owns one internal junction per bus line, bridging IN_i to OUT_i.
 	// Lines are independent: driving line 0 must not leak onto line 1.

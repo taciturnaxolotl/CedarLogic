@@ -736,6 +736,11 @@ private:
 	// (Dis)connect every wire to the named junction, once per pin it occupies.
 	void relinkWires( const string &junctionName, bool connect );
 
+	// Whether this gate holds a use of the junction named myID; a new gate holds none.
+	bool joined;
+	void leaveJunction();
+	void joinJunction();
+
 	// The shared junction IDs and usage counters:
 //	static ID_MAP< string, IDType > junctionIDs;
 //	static ID_MAP< string, unsigned long > junctionUseCounter;

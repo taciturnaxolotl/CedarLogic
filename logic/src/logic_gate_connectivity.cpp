@@ -24,6 +24,7 @@ Gate_JUNCTION::Gate_JUNCTION( Circuit *newCircuit ) : Gate() {
 
 	// Keep the circuit pointer, to use to access the Junctions
 	myCircuit = newCircuit;
+	joined = false;
 
 	// The only attributes that this gate has is what wires
 	// are hooked up, and what its name is. Set the name
@@ -41,21 +42,36 @@ Gate_JUNCTION::Gate_JUNCTION( Circuit *newCircuit ) : Gate() {
 
 // Remove this junction's claim on the junction ID:
 Gate_JUNCTION::~Gate_JUNCTION() {
-	if( !((*(myCircuit->getJunctionIDs())).empty() ) && ((*(myCircuit->getJunctionIDs())).find( myID ) != (*(myCircuit->getJunctionIDs())).end()) ) {
-		(*(myCircuit->getJunctionUseCounter()))[myID] -= 1;
-		relinkWires( myID, false );
+	leaveJunction();
+}
 
-		// If that junction is no longer used, then erase it:
-		if( (*(myCircuit->getJunctionUseCounter()))[myID] == 0 ) {
-			// Erase the junction from the Circuit:
-			myCircuit->deleteJunction( (*(myCircuit->getJunctionIDs()))[myID] );
 
-			// Erase the junction from the junction maps:				
-			(*(myCircuit->getJunctionIDs())).erase( myID );
-			(*(myCircuit->getJunctionUseCounter())).erase( myID );
-		}
-
+// Give up this gate's use of the junction named myID, deleting the junction once nothing uses it.
+void Gate_JUNCTION::leaveJunction() {
+	if( !joined ) return;
+	joined = false;
+	ID_MAP< string, IDType > &ids = *myCircuit->getJunctionIDs();
+	ID_MAP< string, unsigned long > &uses = *myCircuit->getJunctionUseCounter();
+	relinkWires( myID, false );
+	if( --uses[myID] == 0 ) {
+		myCircuit->deleteJunction( ids[myID] );
+		ids.erase( myID );
+		uses.erase( myID );
 	}
+}
+
+
+// Join the junction named myID, creating it if this is its first user.
+void Gate_JUNCTION::joinJunction() {
+	ID_MAP< string, IDType > &ids = *myCircuit->getJunctionIDs();
+	ID_MAP< string, unsigned long > &uses = *myCircuit->getJunctionUseCounter();
+	if( ids.find( myID ) == ids.end() ) {
+		ids[myID] = myCircuit->newJunction();
+		uses[myID] = 0;
+	}
+	uses[myID]++;
+	joined = true;
+	relinkWires( myID, true );
 }
 
 
@@ -96,48 +112,11 @@ void Gate_JUNCTION::gateProcess( void ) {
 bool Gate_JUNCTION::setParameter( string paramName, string value ) {
 	istringstream iss(value);
 	if( paramName == "JUNCTION_ID" ) {
-		string myOldID = myID;
-
-		// Read in the new ID:
-		myID = value; // (We want to include whitespace in them, too.)
-//		iss >> myID;
-
-		// (Note that the first time that this is called is from the
-		// constructor, which calls it with the string "NONE" as the new
-		// id, and myID is uninitialized, which means it contains "" already.)
-
-		// If we didn't change the junction ID, then we're done:
-		if( myOldID == myID ) return false;
-		// Decrement the old junction id counter:
-		if( !((*(myCircuit->getJunctionIDs())).empty() ) && ((*(myCircuit->getJunctionIDs())).find( myOldID ) != (*(myCircuit->getJunctionIDs())).end()) ) {
-			(*(myCircuit->getJunctionUseCounter()))[myOldID] -= 1;
-			relinkWires( myOldID, false );
-
-			// If that junction is no longer used, then erase it:
-			if( (*(myCircuit->getJunctionUseCounter()))[myOldID] == 0 ) {
-				// Erase the junction from the Circuit:
-				myCircuit->deleteJunction( (*(myCircuit->getJunctionIDs()))[myOldID] );
-
-				// Erase the junction from the junction maps:				
-				(*(myCircuit->getJunctionIDs())).erase( myOldID );
-				(*(myCircuit->getJunctionUseCounter())).erase( myOldID );
-			}
-
-		}
-
-		// If the junction does not already exist, then create it. Otherwise,
-		// simply increment the "use counter":
-		if( (*(myCircuit->getJunctionIDs())).find( myID ) == (*(myCircuit->getJunctionIDs())).end() ) {
-			// Create the new junction in the circuit:
-			(*(myCircuit->getJunctionIDs()))[myID] = myCircuit->newJunction();
-
-			// Add the use counter:
-			(*(myCircuit->getJunctionUseCounter()))[myID] = 1;
-		} else {
-			(*(myCircuit->getJunctionUseCounter()))[myID] += 1;
-		}
-
-		relinkWires( myID, true );
+		// (We want to include whitespace in them, too.)
+		if( joined && value == myID ) return false;
+		leaveJunction();
+		myID = value;
+		joinJunction();
 
 		return false; // gateProcess() doesn't do anything anyway!
 	} else {
