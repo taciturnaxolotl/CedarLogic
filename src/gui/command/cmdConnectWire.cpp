@@ -36,35 +36,42 @@ cmdConnectWire::cmdConnectWire(const std::string &def) :
 	noCalcShape = true;
 }
 
+// A pin carries one wire. Refusing, not displacing, is what lets Undo simply let go of the pin.
+// The wire need not exist yet: cmdCreateWire asks before making it, and then any wire on the pin is another.
+bool cmdConnectWire::canApply() const {
+	guiGate *gate = gCircuit->getGate(gateId);
+	if (gate == nullptr || gate->getHotspot(hotspot) == nullptr) return false;
+	guiWire *wire = gCircuit->getWire(wireId);
+	for (const std::string &pin : { hotspot, gate->getHotspotPal(hotspot) }) {
+		guiWire *held = pin.empty() ? nullptr : gate->getConnection(pin);
+		if (held != nullptr && held != wire) return false;
+	}
+	return true;
+}
+
 bool cmdConnectWire::Do() {
 
-	if (gCircuit->getWire(wireId) == nullptr) return false; // error: wire not found
-	if (gCircuit->getGate(gateId) == nullptr) return false; // error: gate not found
+	guiWire *wire = gCircuit->getWire(wireId);
+	if (wire == nullptr || !canApply()) return false;
 
 	guiGate* gate = gCircuit->getGate(gateId);
-	std::string hotspotPal = gate->getHotspotPal(hotspot);
-
-	if (hotspotPal != "") {
-		sendMessagesToConnect(gCircuit, wireId, gateId, hotspotPal, noCalcShape);
+	taken.clear();
+	for (const std::string &pin : { gate->getHotspotPal(hotspot), hotspot }) {
+		if (pin.empty() || gate->getConnection(pin) == wire) continue;
+		sendMessagesToConnect(gCircuit, wireId, gateId, pin, noCalcShape);
+		taken.push_back(pin);
 	}
-	sendMessagesToConnect(gCircuit, wireId, gateId, hotspot, noCalcShape);
-
 	return true;
 }
 
 bool cmdConnectWire::Undo() {
 
+	if (taken.empty()) return true;
 	if (gCircuit->getWire(wireId) == nullptr) return false; // error: wire not found
 	if (gCircuit->getGate(gateId) == nullptr) return false; // error: gate not found
 
-	guiGate* gate = gCircuit->getGate(gateId);
-	std::string hotspotPal = gate->getHotspotPal(hotspot);
-
-	if (hotspotPal != "") {
-		sendMessagesToDisconnect(gCircuit, wireId, gateId, hotspotPal);
-	}
-	sendMessagesToDisconnect(gCircuit, wireId, gateId, hotspot);
-
+	for (auto pin = taken.rbegin(); pin != taken.rend(); ++pin)
+		sendMessagesToDisconnect(gCircuit, wireId, gateId, *pin);
 	return true;
 }
 

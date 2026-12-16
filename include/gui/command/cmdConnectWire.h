@@ -1,6 +1,7 @@
 
 #pragma once
 #include "klsCommand.h"
+#include <vector>
 
 // cmdConnectWire - connects a wire to a gate hotspot
 class cmdConnectWire : public klsCommand {
@@ -15,6 +16,8 @@ public:
 	bool Undo();
 
 	bool validateBusLines() const;
+
+	bool canApply() const;
 
 	virtual std::string toString() const override;
 
@@ -38,4 +41,5 @@ private:
 	IDType wireId;
 	std::string hotspot;
 	bool noCalcShape;
+	std::vector<std::string> taken;   // pins Do connected, in order; ones already on this wire are not ours to release
 };

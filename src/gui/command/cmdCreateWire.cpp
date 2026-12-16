@@ -93,7 +93,7 @@ bool cmdCreateWire::validateBusLines() const {
 	int busLines1 = hs1->getBusLines();
 	int busLines2 = hs2->getBusLines();
 
-	return busLines1 == busLines2 && busLines1 == wireIds.size();
+	return busLines1 == busLines2 && busLines1 == wireIds.size() && conn1->canApply() && conn2->canApply();
 }
 
 const vector<IDType> & cmdCreateWire::getWireIds() const {

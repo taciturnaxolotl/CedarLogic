@@ -263,7 +263,7 @@ static string wireDropReason(const cl::WireInstance &w) {
 	if (w.ids.empty()) return "it carries no id";
 	for (const cl::WireSegment &s : w.segments)
 		if (!s.connects.empty())
-			return "the gates it connects to are not on this page";
+			return "none of the gates it connects to were loaded on this page";
 	return "it connects to nothing";
 }
 
@@ -340,8 +340,6 @@ void CircuitParse::applyWireShape(const cl::WireInstance &w) {
 }
 
 void CircuitParse::parseGateToSend(string type, string ID, string position, vector < gateConnector > &inputs, vector < gateConnector > &outputs, vector < parameter > &params) {
-	// If no library was loaded, then don't try to make a gate from one
-	if (gateLibrary().libraries.size() == 0) return;
 	ostringstream oss;
 	// Check the gate ID to see if it is taken
 	long id;
@@ -363,7 +361,8 @@ void CircuitParse::parseGateToSend(string type, string ID, string position, vect
 		n.gateUuid = ID;
 		n.libName = type;
 		n.summary = "Gate " + ID + " (" + type + ") has the same id as a gate already loaded.";
-		n.detail = "That gate was dropped. Each gate in a file needs its own id.";
+		n.detail = "That gate was dropped, and its wires connect only to the gate that kept the id. "
+		           "Each gate in a file needs its own id.";
 		applyNotices.push_back(std::move(n));
 		return;
 	}

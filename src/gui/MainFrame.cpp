@@ -1504,10 +1504,13 @@ void MainFrame::saveSettings() {
 	wxConfigBase *conf = wxConfigBase::Get();
 	auto settings = appConfig().appSettings;
 
-	conf->Write("FrameWidth", GetSize().GetWidth());
-	conf->Write("FrameHeight", GetSize().GetHeight());
-	conf->Write("FrameLeft", GetPosition().x);
-	conf->Write("FrameTop", GetPosition().y);
+	// A minimized or maximized frame's geometry is not where it should reopen.
+	if (!IsIconized() && !IsMaximized()) {
+		conf->Write("FrameWidth", GetSize().GetWidth());
+		conf->Write("FrameHeight", GetSize().GetHeight());
+		conf->Write("FrameLeft", GetPosition().x);
+		conf->Write("FrameTop", GetPosition().y);
+	}
 	conf->Write("TimeStep", appConfig().timeStepMod);
 	conf->Write("RefreshRate", settings.refreshRate);
 	conf->Write("AutosaveSeconds", settings.autosaveSeconds);

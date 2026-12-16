@@ -160,11 +160,7 @@ void GUICircuit::deleteGate(unsigned long gid, bool waitToUpdate) {
 		updateMenu = true;
 	}
 
-	// Take this gate out of every wire that names it before it stops existing,
-	// which is what lets guiWire dereference gateOf() without a null check at
-	// thirteen call sites. Every wire is asked, not only the ones the dying gate
-	// knows about: a gate holds one wire per pin, so a wire displaced from a pin
-	// is missing from that list and used to outlive the gate.
+	// Every wire, not only those in the gate's pin map, so no surviving wire still names it and gateOf() needs no null check.
 	for (const auto &entry : wireList) {
 		if (entry.second != nullptr) entry.second->removeGate(gid);
 	}

@@ -1105,9 +1105,11 @@ void GUICanvas::OnMouseUp(wxMouseEvent& event) {
 								((guiGate*)(*obj))->getID(), ((gateHotspot*)(*hotspotCollide))->name,
 								((guiGate*)(*hit))->getID(), ((gateHotspot*)(*hsWalk))->name);
 
+							if (createwire != nullptr && !createwire->Do()) {
+								delete createwire;
+								createwire = nullptr;
+							}
 							if (createwire != nullptr) {
-								createwire->Do();
-								//collisionChecker.update();
 								if (currentDragState == DRAG_SELECTION) {
 									if (movecommand == NULL) {
 										movecommand = new cmdMoveSelection(gCircuit, preMove, preMoveWire, 0, 0, 0, 0);
@@ -1535,22 +1537,11 @@ klsCommand * GUICanvas::createGateWireConnectionCommand(IDType gateId, const str
 	guiWire *wire = getWire(wireId);
 	if (gate == nullptr || wire == nullptr) return nullptr;
 
-	// A pin carries one wire. Refusing only when the pin held *this* wire let a
-	// second wire overwrite the gate's entry, leaving the displaced wire with
-	// nothing to prune it. Join an occupied pin by connecting to its wire.
-	if (gate->isConnected(hotspot)) {
-		return nullptr;
-	}
-
 	cmdConnectWire *command = new cmdConnectWire(gCircuit, wireId, gateId, hotspot);
-
-	if (command->validateBusLines()) {
-		return command;
-	}
-	else {
-		delete command;
-		return nullptr;
-	}
+	// A pin already on this wire would only add an undo step that does nothing.
+	if (gate->getConnection(hotspot) != wire && command->canApply() && command->validateBusLines()) return command;
+	delete command;
+	return nullptr;
 }
 
 klsCommand * GUICanvas::createGateConnectionCommand(IDType gate1Id, const string &hotspot1, IDType gate2Id, const string &hotspot2) {
