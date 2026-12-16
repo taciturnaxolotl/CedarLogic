@@ -32,19 +32,19 @@ env:
   SIGNING_PROFILE: ${{ github.event.inputs.signing_profile || 'cedarlogic-public' }}
 
 jobs:
-  # A tag that disagrees with project() ships binaries reporting the wrong version.
+  # A tag that disagrees with project() and its suffix ships binaries reporting the wrong version.
   check-version:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
-      - name: Tag matches project(VERSION)
+      - name: Tag matches project(VERSION) and the suffix
         if: github.ref_type == 'tag'
         run: |
-          TAG="${VERSION#v}"
           PROJECT=$(sed -n 's/^project(CedarLogic VERSION \([0-9.]*\)).*/\1/p' CMakeLists.txt)
-          if [ "${TAG%%-*}" != "$PROJECT" ]; then
-            echo "::error::Tag $VERSION does not match project(CedarLogic VERSION $PROJECT) in CMakeLists.txt"
+          SUFFIX=$(sed -n 's/^set(CEDARLOGIC_VERSION_SUFFIX "\([^"]*\)")$/\1/p' CMakeLists.txt)
+          if [ "${VERSION#v}" != "$PROJECT$SUFFIX" ]; then
+            echo "::error::Tag $VERSION does not match $PROJECT$SUFFIX from CMakeLists.txt; run task bump"
             exit 1
           fi
 

@@ -27,13 +27,14 @@ struct Version {
     int parts[4] = {0, 0, 0, 0};
     int count = 0;
     bool valid = false;
+    bool prerelease = false;  // a "-rc1" style suffix: sorts before the same numbers without one
 };
 
 // Parse "3.1.2" style text. Junk components become zero; a string with no
 // leading digits is invalid rather than silently 0.0.0.
 Version parseVersion(const std::string &s);
 
-// True iff a is strictly newer than b.
+// True iff a is strictly newer than b. Two prereleases of one version tie.
 bool newerThan(const Version &a, const Version &b);
 
 // Split an absolute URL into the host and the path-and-query. Returns false if

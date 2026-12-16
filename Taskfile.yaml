@@ -186,10 +186,12 @@ tasks:
     requires:
       vars: [VERSION_NUMBER]
     vars:
-      # project() takes only numbers, so a prerelease suffix like -rc1 stays out of it.
+      # project() takes only numbers, so a prerelease suffix like -rc1 goes beside it.
       PROJECT_VERSION: '{{regexReplaceAll "-.*" .VERSION_NUMBER ""}}'
+      VERSION_SUFFIX: '{{regexFind "-.*" .VERSION_NUMBER}}'
     cmds:
       - perl -pi -e 's/^project\(CedarLogic VERSION [0-9.]+\)/project(CedarLogic VERSION {{.PROJECT_VERSION}})/' CMakeLists.txt
+      - perl -pi -e 's/^set\(CEDARLOGIC_VERSION_SUFFIX "[^"]*"\)/set(CEDARLOGIC_VERSION_SUFFIX "{{.VERSION_SUFFIX}}")/' CMakeLists.txt
       - perl -pi -e 's/^(\s*version = )"[^"]*";/$1"{{.VERSION_NUMBER}}";/' flake.nix
 
   release:

@@ -9,12 +9,12 @@
 // VERSION_NUMBER_STRING anyway.
 std::string VERSION_NUMBER_STRING();
 
-// Get just the version number (e.g., "2.3.8")
+// Get just the version number (e.g., "2.3.8", or "3.5.0-rc1" for a prerelease)
 std::string VERSION_NUMBER();
 
 #ifdef _WIN32
-// Get version as wide string for Windows APIs
-std::wstring VERSION_NUMBER_W();
+// The version WinSparkle compares, wide: the suffix's "-" dropped, so 3.5.0rc1 sorts before 3.5.0.
+std::wstring UPDATE_VERSION_W();
 #endif
 
 // Get title bar text.

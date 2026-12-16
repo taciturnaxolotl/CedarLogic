@@ -53,7 +53,8 @@ Version parseVersion(const std::string &s) {
             if (sawDigit && v.count < 4) v.parts[v.count++] = part;
             part = 0;
             sawDigit = false;
-            if (c != '.') break; // pre-release suffix ends the comparison
+            v.prerelease = (c == '-');
+            if (c != '.') break; // a pre-release or build suffix ends the numbers
         } else {
             break; // anything else (whitespace, 'v') ends it
         }
@@ -68,7 +69,7 @@ bool newerThan(const Version &a, const Version &b) {
         int y = i < b.count ? b.parts[i] : 0;
         if (x != y) return x > y;
     }
-    return false;
+    return b.prerelease && !a.prerelease;
 }
 
 bool splitUrl(const std::string &url, std::string &host, std::string &path) {

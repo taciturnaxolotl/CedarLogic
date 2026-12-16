@@ -557,6 +557,15 @@ TEST_CASE("UpdateInfo version comparison, [UpdateInfo]") {
     SUBCASE("Equal versions are not newer") {
         REQUIRE_FALSE(newerThan(parseVersion("3.1.1"), parseVersion("3.1.1")));
     }
+
+    SUBCASE("A prerelease sorts before its release") {
+        REQUIRE(newerThan(parseVersion("3.5.0"), parseVersion("3.5.0-rc1")));
+        REQUIRE_FALSE(newerThan(parseVersion("3.5.0-rc1"), parseVersion("3.5.0")));
+        REQUIRE(newerThan(parseVersion("3.5.0-rc1"), parseVersion("3.4.9")));
+        REQUIRE(newerThan(parseVersion("3.5.1-rc1"), parseVersion("3.5.0")));
+        REQUIRE_FALSE(newerThan(parseVersion("3.5.0-rc2"), parseVersion("3.5.0-rc1")));
+        REQUIRE_FALSE(newerThan(parseVersion("3.5.0"), parseVersion("3.5.0+build7")));
+    }
 }
 
 TEST_CASE("UpdateInfo splits a feed URL, [UpdateInfo]") {

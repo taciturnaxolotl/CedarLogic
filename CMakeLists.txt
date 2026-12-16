@@ -6,6 +6,11 @@ cmake_minimum_required(VERSION 3.14)
 # Name project, and set version. If updating version, change it here, and then re-generate your Visual
 # Studio solution.
 project(CedarLogic VERSION 3.4.3)
+# project() takes only numbers, so a prerelease's "-rc1" lives here; `task bump` writes both.
+set(CEDARLOGIC_VERSION_SUFFIX "")
+set(CEDARLOGIC_VERSION "${PROJECT_VERSION}${CEDARLOGIC_VERSION_SUFFIX}")
+# What the updaters compare: Sparkle ignores everything after a "-", but orders 3.5.0rc1 < 3.5.0.
+string(REPLACE "-" "" CEDARLOGIC_UPDATE_VERSION "${CEDARLOGIC_VERSION}")
 
 # The Windows build ships 32-bit and the Skia dist is built target_cpu="x86". A
 # 64-bit configure succeeds and only fails at link, with a wall of unresolved
@@ -589,8 +594,8 @@ if(APPLE)
     set_target_properties(CedarLogic PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_BUNDLE_NAME "CedarLogic"
-        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
-        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${CEDARLOGIC_UPDATE_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${CEDARLOGIC_VERSION}"
         MACOSX_BUNDLE_GUI_IDENTIFIER "edu.cedarville.cedarlogic"
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/res/macos/Info.plist.in"
     )
@@ -695,6 +700,9 @@ if(SENTRY_DSN AND NOT EMSCRIPTEN)
 endif()
 
 set(CPACK_PACKAGE_NAME "CedarLogic")
+if(NOT CPACK_PACKAGE_VERSION)
+    set(CPACK_PACKAGE_VERSION "${CEDARLOGIC_VERSION}")
+endif()
 # No version in the name, so each release installs over the last.
 set(CPACK_PACKAGE_INSTALL_DIRECTORY "CedarLogic")
 set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "CedarLogic")

@@ -8,9 +8,6 @@ set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/taciturnaxolotl/CedarLogic")
 # Neither format accepts the "-" in a prerelease like 3.5.0-rc1: dpkg reads it
 # as a Debian revision, which sorts the prerelease after the final release, and
 # rpmbuild rejects it outright. "~" sorts before the release in both.
-if(NOT CPACK_PACKAGE_VERSION)
-    set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
-endif()
 string(REPLACE "-" "~" _cl_pkg_version "${CPACK_PACKAGE_VERSION}")
 # Both also want a leading digit, which a dry-run release ("dev") lacks.
 if(NOT _cl_pkg_version MATCHES "^[0-9]")

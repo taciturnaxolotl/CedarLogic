@@ -38,22 +38,17 @@ string VERSION_NUMBER_STRING() {
 
 	string day = date.substr(4, 2);
 
-	// Version in format: "MAJOR.MINOR|YYYY-MM-DD HH:MM:SS"
-	return std::to_string(CedarLogic_VERSION_MAJOR) + "." +
-		std::to_string(CedarLogic_VERSION_MINOR) + "." +
-		std::to_string(CedarLogic_VERSION_PATCH) + " | " +
-		year + "-" + month + "-" + day + " " + hms;
+	// Version in format: "MAJOR.MINOR.PATCH[-suffix] | YYYY-MM-DD HH:MM:SS"
+	return VERSION_NUMBER() + " | " + year + "-" + month + "-" + day + " " + hms;
 }
 
 string VERSION_NUMBER() {
-	return std::to_string(CedarLogic_VERSION_MAJOR) + "." +
-		std::to_string(CedarLogic_VERSION_MINOR) + "." +
-		std::to_string(CedarLogic_VERSION_PATCH);
+	return CedarLogic_VERSION;
 }
 
 #ifdef _WIN32
-wstring VERSION_NUMBER_W() {
-	string ver = VERSION_NUMBER();
+wstring UPDATE_VERSION_W() {
+	const string ver = CedarLogic_UPDATE_VERSION;
 	return wstring(ver.begin(), ver.end());
 }
 #endif

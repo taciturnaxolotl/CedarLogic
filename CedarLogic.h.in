@@ -1,4 +1,3 @@
 // the configured options and settings for CedarLogic
-#define CedarLogic_VERSION_MAJOR @CedarLogic_VERSION_MAJOR@
-#define CedarLogic_VERSION_MINOR @CedarLogic_VERSION_MINOR@
-#define CedarLogic_VERSION_PATCH @CedarLogic_VERSION_PATCH@
+#define CedarLogic_VERSION "@CEDARLOGIC_VERSION@"
+#define CedarLogic_UPDATE_VERSION "@CEDARLOGIC_UPDATE_VERSION@"

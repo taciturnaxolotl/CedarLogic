@@ -48,7 +48,7 @@ void __cdecl requestShutdown() {
 
 void WinSparkleUpdater_Initialize() {
     // Set app metadata
-    win_sparkle_set_app_details(L"Cedarville University", L"CedarLogic", VERSION_NUMBER_W().c_str());
+    win_sparkle_set_app_details(L"Cedarville University", L"CedarLogic", UPDATE_VERSION_W().c_str());
 
     // Deliberately no win_sparkle_set_config_methods: it takes all three of
     // read/write/delete or none, and calls whichever it is handed unchecked.
