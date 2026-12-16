@@ -91,23 +91,16 @@ StateType Wire::calculateState( set< WIRE_PTR > wireGroup )
 		thisWire++;
 	}
 
-	// Calculate the state based on the types of input states that exist:
+	// Four-state: conflict, then active unknown, then known level, then HI_Z.
 	if( (stateMap[ZERO] && stateMap[ONE]) || stateMap[CONFLICT] ) {
-		// There are conflicting inputs, so the output is "CONFLICT":
 		wireState = CONFLICT;
+	} else if( stateMap[UNKNOWN] ) {
+		wireState = UNKNOWN;
 	} else if( stateMap[ONE] ) {
-		// No conflict or unknowns and ONE is true, so the output is ONE:
 		wireState = ONE;
 	} else if( stateMap[ZERO] ) {
-		// No conflict or unknowns and ZERO is true, so the output is ZERO:
 		wireState = ZERO;
-	} else if( stateMap[UNKNOWN] ) {
-		// There is an unknown input, but no conflict, so the output is unknown:
-		wireState = UNKNOWN;
-//TODO: Add an option to automatically set UNKNOWN to ONE or ZERO, to allow
-// memory circuits to function correctly.
 	} else if( stateMap[HI_Z] ) {
-		// No conflict or unknowns or values except HI_Z, so the output is HI_Z:
 		wireState = HI_Z;
 	} else {
 		wireState = UNKNOWN;

@@ -119,6 +119,42 @@ TEST_CASE("Two drivers fighting on one wire resolve to CONFLICT") {
 	CHECK(c.getWireState(w) == CONFLICT);
 }
 
+// One wire driven by two sources, each 'X' (a buffer reading a floating input,
+// so actively UNKNOWN), 'Z' (a tri-state buffer disabled), '0' or '1'.
+// An UNKNOWN driver used to lose to a known one, hiding a possible fight.
+TEST_CASE("a wire resolves its drivers in four-state order") {
+	auto resolve = [](char a, char b) {
+		Circuit c;
+		IDType w = c.newWire();
+		for (char kind : { a, b }) {
+			if (kind == '0' || kind == '1') {
+				c.connectGateOutput(makeDriver(c, kind - '0'), "OUT_0", w);
+				continue;
+			}
+			IDType buf = c.newGate("BUFFER");
+			c.setGateParameter(buf, "INPUT_BITS", "1");
+			if (kind == 'Z') {
+				IDType en = makeDriver(c, 0), wEn = c.newWire(), in = makeDriver(c, 1), wIn = c.newWire();
+				c.connectGateOutput(en, "OUT_0", wEn);
+				c.connectGateOutput(in, "OUT_0", wIn);
+				c.setGateOutputParameter(buf, "OUT_0", "E_INPUT", "ENABLE_0");
+				c.connectGateInput(buf, "ENABLE_0", wEn);
+				c.connectGateInput(buf, "IN_0", wIn);
+			}
+			c.connectGateOutput(buf, "OUT_0", w);
+		}
+		stepN(c, 5);
+		return c.getWireState(w);
+	};
+	CHECK(resolve('X', '0') == UNKNOWN);
+	CHECK(resolve('X', '1') == UNKNOWN);
+	CHECK(resolve('Z', '0') == ZERO);
+	CHECK(resolve('Z', '1') == ONE);
+	CHECK(resolve('0', '1') == CONFLICT);
+	CHECK(resolve('Z', 'Z') == HI_Z);
+	CHECK(resolve('X', 'Z') == UNKNOWN);
+}
+
 TEST_CASE("CLOCK toggles over time") {
 	Circuit c;
 	IDType clk = c.newGate("CLOCK");
