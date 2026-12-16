@@ -18,19 +18,17 @@ cmdDisconnectWire::cmdDisconnectWire(GUICircuit* gCircuit, IDType wireId,
 
 bool cmdDisconnectWire::Do() {
 
-	if (gCircuit->getWire(wireId) == nullptr) return false; // error: wire not found
-	if (gCircuit->getGate(gateId) == nullptr) return false; // error: gate not found
+	guiWire *wire = gCircuit->getWire(wireId);
+	guiGate *gate = gCircuit->getGate(gateId);
+	if (wire == nullptr || gate == nullptr) return false;
 
-
-	guiGate* gate = gCircuit->getGate(gateId);
-	std::string hotspotPal = gate->getHotspotPal(hotspot);
-
-	if (hotspotPal != "") {
-		cmdConnectWire::sendMessagesToDisconnect(gCircuit, wireId, gateId, hotspotPal);
+	released.clear();
+	for (const std::string &pin : { hotspot, gate->getHotspotPal(hotspot) }) {
+		if (pin.empty() || gate->getConnection(pin) != wire) continue;
+		cmdConnectWire::sendMessagesToDisconnect(gCircuit, wireId, gateId, pin);
+		released.push_back(pin);
 	}
-	cmdConnectWire::sendMessagesToDisconnect(gCircuit, wireId, gateId, hotspot);
-
-	return true;
+	return !released.empty();   // nothing of this wire's was on the pin
 }
 
 bool cmdDisconnectWire::Undo() {
@@ -38,14 +36,8 @@ bool cmdDisconnectWire::Undo() {
 	if (gCircuit->getWire(wireId) == nullptr) return false; // error: wire not found
 	if (gCircuit->getGate(gateId) == nullptr) return false; // error: gate not found
 
-	guiGate* gate = gCircuit->getGate(gateId);
-	std::string hotspotPal = gate->getHotspotPal(hotspot);
-
-	if (hotspotPal != "") {
-		cmdConnectWire::sendMessagesToConnect(gCircuit, wireId, gateId, hotspotPal, noCalcShape);
-	}
-	cmdConnectWire::sendMessagesToConnect(gCircuit, wireId, gateId, hotspot, noCalcShape);
-
+	for (auto pin = released.rbegin(); pin != released.rend(); ++pin)
+		cmdConnectWire::sendMessagesToConnect(gCircuit, wireId, gateId, *pin, noCalcShape);
 	return true;
 }
 

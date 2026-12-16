@@ -404,26 +404,25 @@ void CircuitParse::parseGateToSend(string type, string ID, string position, vect
 
 	// Connect inputs and outputs.
 	GUICircuit *gCircuit = gCanvas->getCircuit();
-	for (unsigned int i = 0; i < inputs.size(); i++) {
-		if (!wireFitsPage(inputs[i].wireIds)) continue;   // reported when its shape is laid in
-
-		guiWire *wire = gCircuit->createWire(inputs[i].wireIds);
-
-		cmdConnectWire::sendMessagesToConnect(gCircuit, wire->getID(),
-			newGate->getID(), inputs[i].connectionID, true);
-
+	auto connect = [&](const gateConnector &c) {
+		if (!wireFitsPage(c.wireIds)) return;   // reported when its shape is laid in
+		// Pins sharing a point (RAM data in/out) are one net; a second wire there would split GUI from core.
+		if (!cmdConnectWire::pinsFree(newGate, c.connectionID, gCircuit->getWire(c.wireIds.front()))) {
+			cl::MigrationNotice n;
+			n.severity = cl::Severity::Warning;
+			n.gateUuid = ID;
+			n.summary = "Wire " + to_string(c.wireIds.front()) + " connects to pin " + c.connectionID +
+			            " of gate " + ID + ", where another wire already uses the pin at the same point.";
+			n.detail = "That connection was dropped, because pins at one point carry one wire.";
+			applyNotices.push_back(std::move(n));
+			return;
+		}
+		guiWire *wire = gCircuit->createWire(c.wireIds);
+		cmdConnectWire::sendMessagesToConnect(gCircuit, wire->getID(), newGate->getID(), c.connectionID, true);
 		gCanvas->insertWire(wire);
-	}
-	for (unsigned int i = 0; i < outputs.size(); i++) {
-		if (!wireFitsPage(outputs[i].wireIds)) continue;
-
-		guiWire *wire = gCircuit->createWire(outputs[i].wireIds);
-
-		cmdConnectWire::sendMessagesToConnect(gCircuit, wire->getID(),
-			newGate->getID(), outputs[i].connectionID, true);
-
-		gCanvas->insertWire(wire);
-	}
+	};
+	for (const gateConnector &c : inputs) connect(c);
+	for (const gateConnector &c : outputs) connect(c);
 }
 
 // ----------------------------------------------------------- v3 writer ------

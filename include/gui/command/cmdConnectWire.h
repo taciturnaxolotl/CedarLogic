@@ -3,6 +3,9 @@
 #include "klsCommand.h"
 #include <vector>
 
+class guiGate;
+class guiWire;
+
 // cmdConnectWire - connects a wire to a gate hotspot
 class cmdConnectWire : public klsCommand {
 public:
@@ -18,6 +21,8 @@ public:
 	bool validateBusLines() const;
 
 	bool canApply() const;
+	// Neither `hotspot` nor the pin at its point holds a wire other than `wire` (which may be null).
+	static bool pinsFree(guiGate *gate, const std::string &hotspot, guiWire *wire);
 
 	virtual std::string toString() const override;
 

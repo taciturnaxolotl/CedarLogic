@@ -41,7 +41,10 @@ cmdConnectWire::cmdConnectWire(const std::string &def) :
 bool cmdConnectWire::canApply() const {
 	guiGate *gate = gCircuit->getGate(gateId);
 	if (gate == nullptr || gate->getHotspot(hotspot) == nullptr) return false;
-	guiWire *wire = gCircuit->getWire(wireId);
+	return pinsFree(gate, hotspot, gCircuit->getWire(wireId));
+}
+
+bool cmdConnectWire::pinsFree(guiGate *gate, const std::string &hotspot, guiWire *wire) {
 	for (const std::string &pin : { hotspot, gate->getHotspotPal(hotspot) }) {
 		guiWire *held = pin.empty() ? nullptr : gate->getConnection(pin);
 		if (held != nullptr && held != wire) return false;
