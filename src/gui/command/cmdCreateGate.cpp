@@ -18,13 +18,14 @@ static const bool s_registered_cmdCreateGate =
 		return new cmdCreateGate(def);
 	});
 
-cmdCreateGate::cmdCreateGate(GUICanvas* gCanvas, GUICircuit* gCircuit, unsigned long gid, string gateType, float x, float y) : klsCommand(true, "Create Gate") {
+cmdCreateGate::cmdCreateGate(GUICanvas* gCanvas, GUICircuit* gCircuit, unsigned long gid, string gateType, float x, float y, ParameterMap guiParams) : klsCommand(true, "Create Gate") {
 	this->gCanvas = gCanvas;
 	this->gCircuit = gCircuit;
 	this->gid = gid;
 	this->gateType = gateType;
 	this->x = x;
 	this->y = y;
+	this->guiParams = std::move(guiParams);
 	this->fromString = false;
 }
 
@@ -52,7 +53,9 @@ bool cmdCreateGate::Do() {
 		gCircuit->sendMessageToCore(klsMessage::Message(klsMessage::MT_CREATE_GATE, new klsMessage::Message_CREATE_GATE(logicType, gid)));
 	} // if( logic type is non-null )
 
-	cmdSetParams setgateparams(gCircuit, gid, paramSet(gate->getAllGUIParams(), gate->getAllLogicParams()), fromString);
+	ParameterMap gui = guiParams;
+	gui.insert(gate->getAllGUIParams()->begin(), gate->getAllGUIParams()->end());   // keeps the overrides
+	cmdSetParams setgateparams(gCircuit, gid, paramSet(&gui, gate->getAllLogicParams()), fromString);
 	setgateparams.Do();
 
 	// Must set hotspot params after the gate's params, because sometimes logic_params will create

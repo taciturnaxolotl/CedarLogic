@@ -5,18 +5,8 @@
    the logic thread) coordinate through. Extracted from the MainApp God-singleton
    (Workstream C); reach it via simBridge() instead of wxGetApp().
 
-   ---- Threading model ----------------------------------------------------
-   Two locks nest in a fixed order: take m_critsect first, then mexMessages.
-   Preserve that order; the reverse risks deadlock.
-
-   The logic thread holds m_critsect for each whole batch it runs, replies
-   included. MainFrame::clearDocument takes it to clear both queues and
-   reinitialise the core, so no reply about the old circuit can arrive after.
-
-   Drain protocol: each drain site takes mexMessages only long enough to swap
-   the pending deque into a local, then processes the local with the lock
-   released (so parseMessage may re-take mexMessages to send a reply). The GUI
-   drain takes no m_critsect: it would only make it wait out a logic batch.
+   Lock order: logicBatchLock, then mexMessages. Each drain holds mexMessages
+   only to swap its queue out, so a reply can be sent while the batch runs.
 *****************************************************************************/
 
 #pragma once
@@ -32,8 +22,8 @@ class threadLogic;
 
 class SimBridge {
 public:
-	// Guards the thread pointer below, and is the reset barrier described above.
-	wxCriticalSection m_critsect;
+	// Held per logic batch, replies included, so a reset taking it leaves no stale reply; also guards logicThread.
+	wxCriticalSection logicBatchLock;
 
 	// Posted by the logic thread as it exits so OnQuit can block on teardown.
 	wxSemaphore m_semAllDone;

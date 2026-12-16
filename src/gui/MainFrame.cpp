@@ -547,7 +547,7 @@ threadLogic *MainFrame::CreateThread()
         wxLogError("Can't create thread!");
     }
 
-    wxCriticalSectionLocker enter(simBridge().m_critsect);
+    wxCriticalSectionLocker enter(simBridge().logicBatchLock);
 	simBridge().logicThread = thread;
 	
     return thread;
@@ -650,7 +650,7 @@ void MainFrame::clearDocument() {
 	for (unsigned int i = 0; i < canvases.size(); i++) canvases[i]->clearCircuit();
 	{
 		// Waits out the logic thread's current batch, so none of its replies about the old circuit outlive this.
-		wxCriticalSectionLocker barrier(simBridge().m_critsect);
+		wxCriticalSectionLocker barrier(simBridge().logicBatchLock);
 		{
 			wxMutexLocker lock(simBridge().mexMessages);
 			simBridge().dGUItoLOGIC.clear();

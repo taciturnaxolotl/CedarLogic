@@ -201,8 +201,24 @@ void GUICanvas::removeWire(unsigned long wireId) {
 	}
 }
 
-// Tag a command with this canvas, then submit it, so undo/redo can return to
-// the page the edit happened on.
+// The world is y-up, so a falling stored angle (-90) reads as clockwise on screen.
+static float rotatedBy(const std::string& current, float delta) {
+	istringstream iss(current);
+	float angle = 0.0f;
+	iss >> angle;
+	return fmod(angle + delta + 360.0f, 360.0f);
+}
+
+// The command turning `gate` by `delta` degrees; null for a wired gate, which cannot turn without breaking its wires.
+static cmdSetParams *rotation(GUICircuit *gCircuit, guiGate *gate, float delta) {
+	if (!gate->getConnections().empty()) return nullptr;
+	ParameterMap params(*gate->getAllGUIParams());
+	ostringstream oss;
+	oss << rotatedBy(params["angle"], delta);
+	params["angle"] = oss.str();
+	return new cmdSetParams(gCircuit, gate->getID(), paramSet(&params, NULL));
+}
+
 static klsBBox boxAround(GLPoint2f m, float delta) {
 	klsBBox b;
 	b.addPoint(m);
@@ -221,6 +237,8 @@ void GUICanvas::placeMouse(GLPoint2f m) {
 	reach->setBBox(boxAround(m, std::max({ (float)(MOUSE_HOVER_DELTA * getZoom()), pinReach(), wireReach() })));
 }
 
+// Tag a command with this canvas, then submit it, so undo/redo can return to
+// the page the edit happened on.
 void GUICanvas::submitCommand(klsCommand *cmd) {
 	cmd->setCanvas(this);
 	gCircuit->GetCommandProcessor()->Submit((wxCommand *)cmd);
@@ -690,30 +708,7 @@ void GUICanvas::mouseRightDown(wxMouseEvent& event) {
 		while( hit != hitThings.end()) {
 			if ((*hit)->getType() == COLL_GATE) {
 				guiGate* hitGate = ((guiGate*)(*hit));
-				// BEGIN WORKAROUND
-				//	Gates that have connections cannot be rotated without sacrificing wire sanity
-				map < string, GLPoint2f > gateHotspots = hitGate->getHotspotList();
-				map < string, GLPoint2f >::iterator ghsWalk = gateHotspots.begin();
-				bool gateConnected = false;
-				while ( ghsWalk !=  gateHotspots.end() ) {
-					if ( hitGate->isConnected( ghsWalk->first ) ) {
-						gateConnected = true;
-						break;
-					}
-					ghsWalk++;
-				}
-				if ( gateConnected ) { hit++; continue; }
-				// END WORKAROUND
-				map < string, string > newParams(*(hitGate->getAllGUIParams()));
-				istringstream issAngle(newParams["angle"]);
-				GLfloat angle;
-				issAngle >> angle;
-				angle += 90.0;
-				if (angle >= 360.0) angle -= 360.0;
-				ostringstream ossAngle;
-				ossAngle << angle;
-				newParams["angle"] = ossAngle.str();
-				submitCommand( new cmdSetParams(gCircuit, hitGate->getID(), paramSet(&newParams, NULL) ) );
+				if (cmdSetParams *turn = rotation(gCircuit, hitGate, 90.0f)) submitCommand(turn);
 			}
 			hit++;
 		}				
@@ -1012,7 +1007,7 @@ void GUICanvas::OnMouseUp(wxMouseEvent& event) {
 		int newGID = gCircuit->getNextAvailableGateID();
 		float nx, ny;
 		newDragGate->getGLcoords(nx, ny);
-		creategatecommand = new cmdCreateGate( this, gCircuit, newGID, newDragGate->getLibraryGateName(), nx, ny );
+		creategatecommand = new cmdCreateGate( this, gCircuit, newGID, newDragGate->getLibraryGateName(), nx, ny, ParameterMap{{"angle", newDragGate->getGUIParam("angle")}} );
 		gCircuit->GetCommandProcessor()->Submit( (wxCommand*)creategatecommand );
 		collisionChecker.removeObject( newDragGate.get() );
 		// Only now do a collision detection on all first-level objects since the new gate is in.
@@ -1020,8 +1015,6 @@ void GUICanvas::OnMouseUp(wxMouseEvent& event) {
 		// all of the objects involved in any collisions.
 		collisionChecker.update();
 		if (guiGate *created = gCircuit->getGate(newGID)) {
-			cmdSetParams setgateparams( gCircuit, newGID, paramSet(created->getAllGUIParams(), created->getAllLogicParams()));
-			setgateparams.Do();
 			created->select();
 			selectedGates.push_back(newGID);
 		}
@@ -1626,74 +1619,31 @@ klsCommand * GUICanvas::createGateConnectionCommand(IDType gate1Id, const string
 	}
 }
 
-// One step clockwise on screen. The world is y-up, so the model matrix turns
-// counter-clockwise for a rising angle -- stepping the stored angle DOWN is what
-// reads as clockwise to the user. The angle values keep their meaning, so this
-// changes only the order repeated presses walk through them; saved circuits and
-// the file format are untouched.
-static float rotatedClockwise(const std::string& current) {
-	istringstream iss(current);
-	float angle = 0.0f;
-	iss >> angle;
-	return fmod(angle - 90.0f + 360.0f, 360.0f);
-}
-
 void GUICanvas::rotateSelection() {
 
 	// If we're placing a gate from quick add menu, rotate that gate
 	if (currentDragState == DRAG_NEWGATE && newDragGate != nullptr) {
 		ostringstream oss;
-		oss << rotatedClockwise(newDragGate->getGUIParam("angle"));
+		oss << rotatedBy(newDragGate->getGUIParam("angle"), -90.0f);
 		newDragGate->setGUIParam("angle", oss.str());
 		return;
 	}
 
-	// If we're in paste mode, rotate all gates being pasted that have no wire connections
+	// Gates still being pasted turn inside the paste, so its redo lands them turned too.
 	if (isWithinPaste) {
 		for (unsigned int i = 0; i < preMove.size(); i++) {
 			guiGate* gate = getGate(preMove[i].id);
 			if (gate == nullptr) continue;
-
-			map< string, GLPoint2f > hotspots = gate->getHotspotList();
-			bool hasConnections = false;
-			for (auto& hotspot : hotspots) {
-				if (gate->isConnected(hotspot.first)) {
-					hasConnections = true;
-					break;
-				}
+			if (cmdSetParams *turn = rotation(gCircuit, gate, -90.0f)) {
+				turn->Do();
+				pasteCommand->addCommand(turn);
 			}
-			if (hasConnections) continue;
-
-			ostringstream oss;
-			oss << rotatedClockwise(gate->getGUIParam("angle"));
-			gate->setGUIParam("angle", oss.str());
 		}
 		return;
 	}
 
-	// Otherwise rotate all selected gates that aren't connected to wires
-	unordered_map< unsigned long, guiGate* >::iterator gateWalk = gateList.begin();
-	while (gateWalk != gateList.end()) {
-		if (gateWalk->second->isSelected()) {
-			// Check if gate has any connections - if so, skip it
-			map< string, GLPoint2f > hotspots = gateWalk->second->getHotspotList();
-			bool hasConnections = false;
-			for (auto& hotspot : hotspots) {
-				if (gateWalk->second->isConnected(hotspot.first)) {
-					hasConnections = true;
-					break;
-				}
-			}
-
-			// Only rotate if gate has no connections; as a command so it can be undone.
-			if (!hasConnections) {
-				map < string, string > newParams(*(gateWalk->second->getAllGUIParams()));
-				ostringstream oss;
-				oss << rotatedClockwise(newParams["angle"]);
-				newParams["angle"] = oss.str();
-				submitCommand( new cmdSetParams(gCircuit, gateWalk->first, paramSet(&newParams, NULL) ) );
-			}
-		}
-		gateWalk++;
+	for (auto& entry : gateList) {
+		if (!entry.second->isSelected()) continue;
+		if (cmdSetParams *turn = rotation(gCircuit, entry.second, -90.0f)) submitCommand(turn);
 	}
 }

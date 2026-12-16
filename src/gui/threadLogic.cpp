@@ -55,7 +55,7 @@ void *threadLogic::Entry() {
 
 void threadLogic::checkMessages() {
 	// Held for the whole batch, replies included: it is the barrier MainFrame::clearDocument resets behind.
-	wxCriticalSectionLocker locker(simBridge().m_critsect);
+	wxCriticalSectionLocker locker(simBridge().logicBatchLock);
 	// mexMessages only for the swap, so sendMessage can re-take it while the batch runs.
 	deque< klsMessage::Message > batch;
 	{
@@ -69,7 +69,7 @@ void threadLogic::checkMessages() {
 }
 
 void threadLogic::OnExit() {
-	wxCriticalSectionLocker locker(simBridge().m_critsect);
+	wxCriticalSectionLocker locker(simBridge().logicBatchLock);
 	delete cir;
 	// Tell the main thread we can exit now
 	simBridge().m_semAllDone.Post();

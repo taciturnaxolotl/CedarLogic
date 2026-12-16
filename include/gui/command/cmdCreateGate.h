@@ -1,14 +1,17 @@
 
 #pragma once
 #include "klsCommand.h"
+#include "cmdSetParams.h"
 #include <vector>
 #include <memory>
 
 // cmdCreateGate - creates a gate on a given canvas at position (x,y)
 class cmdCreateGate : public klsCommand {
 public:
+	// `guiParams` override the library defaults (a placed gate's angle, say) on every Do.
 	cmdCreateGate(GUICanvas* gCanvas, GUICircuit* gCircuit,
-		unsigned long gid, std::string gateType, float x, float y);
+		unsigned long gid, std::string gateType, float x, float y,
+		ParameterMap guiParams = ParameterMap());
 
 	cmdCreateGate(std::string def);
 
@@ -35,5 +38,6 @@ protected:
 	float y;
 	std::string gateType;
 	unsigned long gid;
+	ParameterMap guiParams;
 	std::vector<std::unique_ptr<klsCommand>> proxconnects;
 };
