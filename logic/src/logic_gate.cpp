@@ -490,6 +490,10 @@ void Gate::setOutputState( string outID, StateType newState, TimeType delay ) {
 	TimeType eTime = getSimTime() + delay;
 	IDType eWire = outputList[outID].wireID;
 
+	// Never ahead of this output's change still in flight (after a delay cut), or that older one would land last.
+	TimeType lastTime = outputList[outID].lastEventTime;
+	if( lastTime != TIME_NONE && eTime < lastTime ) eTime = lastTime;
+
 	// Set the output state (if the output is inverted, then invert it first):
 	StateType eState;
 	if( outputList[outID].inverted ) {

@@ -112,3 +112,26 @@ TEST_CASE("a zero-delay loop does not stall the step") {
 	StateType loop = c.getWireState(q);
 	CHECK((loop == ZERO || loop == ONE));
 }
+
+// Shortening a gate's delay while its last change was still in flight let the
+// next, newer change land first; the older one then overwrote it, and since the
+// gate believed it had sent the newer value it never corrected the wire.
+TEST_CASE("a shorter delay never lets an older output change land last") {
+	Circuit c;
+	IDType drv = makeDriver(c, 0), w = c.newWire();
+	c.connectGateOutput(drv, "OUT_0", w);
+	IDType b = c.newGate("BUFFER"), out = c.newWire();
+	c.setGateParameter(b, "INPUT_BITS", "1");
+	c.setGateParameter(b, "DEFAULT_DELAY", "5");
+	c.connectGateInput(b, "IN_0", w);
+	c.connectGateOutput(b, "OUT_0", out);
+	stepN(c, 10);
+	REQUIRE(c.getWireState(out) == ZERO);
+
+	c.setGateParameter(drv, "OUTPUT_NUM", "1");
+	stepN(c, 1);
+	c.setGateParameter(b, "DEFAULT_DELAY", "1");
+	c.setGateParameter(drv, "OUTPUT_NUM", "0");
+	stepN(c, 10);
+	CHECK(c.getWireState(out) == ZERO);
+}
