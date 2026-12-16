@@ -25,10 +25,20 @@ const std::string &logPath() {
     return g_crashLogPath;
 }
 
+std::string stateDir() {
+    // Fixed at first use: loadSettings later switches Linux to the XDG layout, which moves this.
+    static const std::string dir = [] {
+        wxFileName fn(wxStandardPaths::Get().GetUserLocalDataDir(), "");
+        fn.Mkdir(wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+        return fn.GetPath().ToStdString();
+    }();
+    return dir;
+}
+
 // Runs after the crash reporter starts: the last to take the crash hook gets it,
 // and only this handler passes the crash on.
 void installCrashHandler() {
-    wxFileName fn(wxStandardPaths::Get().GetTempDir(), "CedarLogic_crashtrace.log");
+    wxFileName fn(stateDir(), "CedarLogic_crashtrace.log");
     g_crashLogPath = fn.GetFullPath().ToStdString();
     const std::string header = "CedarLogic " + VERSION_NUMBER() + " (" +
                                std::to_string((int)(sizeof(void *) * 8)) + "-bit) on " +

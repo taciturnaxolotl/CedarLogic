@@ -300,8 +300,7 @@ PolicyStatus describeUpdatePolicy() {
         "configure Sparkle through a configuration profile instead.";
 #else
     st.platformNote =
-        "CedarLogic does not update itself on this platform. Updates come "
-        "from the package manager that installed it.";
+        "CedarLogic doesn't update itself on Linux.";
 #endif
     return st;
 }

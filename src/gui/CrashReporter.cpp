@@ -7,6 +7,7 @@
 #include "CrashReporter.h"
 
 #include "AdminPolicy.h"
+#include "CrashTrace.h"
 #include "../version.h"
 #include "wx/filename.h"
 #include "wx/stdpaths.h"
@@ -46,7 +47,7 @@ wxFileName handlerPath() {
 // that is read-only for a normal user on Windows, and the library treats this
 // as its own and will delete things inside it.
 wxFileName databasePath() {
-    wxFileName db(wxStandardPaths::Get().GetUserLocalDataDir(), "");
+    wxFileName db(stateDir(), "");
     db.AppendDir("crashdb");
     return db;
 }

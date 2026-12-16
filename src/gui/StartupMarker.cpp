@@ -8,7 +8,6 @@
 
 #include <cstdio>
 #include <string>
-#include <cstdlib>
 
 namespace cl {
 
@@ -18,40 +17,22 @@ static const char kPathSeparator = '\\';
 static const char kPathSeparator = '/';
 #endif
 
-StartupMarker::StartupMarker(const std::string &tempDir) : path(tempDir) {
+StartupMarker::StartupMarker(const std::string &dir) : path(dir) {
     if (!path.empty() && path[path.size() - 1] != '/' &&
         path[path.size() - 1] != '\\')
         path += kPathSeparator;
     path += "CedarLogic_startup.marker";
 }
 
-// Local so this file does not depend on the crash reporter to read a counter.
-static std::string readWholeFile(const std::string &path) {
-    std::string out;
+bool StartupMarker::lastStartFailed() const {
     FILE *f = fopen(path.c_str(), "rb");
-    if (!f) return out;
-    char buf[256];
-    size_t got;
-    while ((got = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, got);
+    if (!f) return false;
     fclose(f);
-    return out;
+    return true;
 }
 
-int StartupMarker::consecutiveFailures() const {
-    std::string body = readWholeFile(path);
-    while (!body.empty() &&
-           (body[body.size() - 1] == '\n' || body[body.size() - 1] == '\r'))
-        body.erase(body.size() - 1);
-    if (body.empty()) return 0;
-    int n = atoi(body.c_str());
-    return n > 0 ? n : 1; // a marker with no readable count still means one failure
-}
-
-void StartupMarker::arm(int attempt) {
-    FILE *f = fopen(path.c_str(), "wb");
-    if (!f) return;
-    fprintf(f, "%d\n", attempt);
-    fclose(f);
+void StartupMarker::arm() const {
+    if (FILE *f = fopen(path.c_str(), "wb")) fclose(f);
 }
 
 void StartupMarker::disarm() const {

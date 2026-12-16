@@ -21,6 +21,9 @@ void installCrashHandler();
 // Where installCrashHandler() decided the trace goes. Empty until then.
 const std::string &logPath();
 
+// Per-user folder for the trace, the startup marker and the reporter's crashdb; not the temp folder, which Linux shares between users.
+std::string stateDir();
+
 // Lets the crash handler run after this thread overflows its stack. One thread
 // per call; installCrashHandler() covers the thread that calls it.
 void giveThisThreadASignalStack();

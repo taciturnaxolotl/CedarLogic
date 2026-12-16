@@ -28,6 +28,14 @@ namespace crash {
 
 static const int kUpdate = 100;
 
+#if defined(_WIN32)
+static const char *const kFeedOs = "windows";
+#elif defined(__APPLE__)
+static const char *const kFeedOs = "macos";
+#else
+static const char *const kFeedOs = nullptr;  // no self-update on Linux
+#endif
+
 CrashReportDialog::CrashReportDialog(wxWindow *parent, bool duringStartup,
                                      const std::string &trace)
     : wxDialog(parent, wxID_ANY,
@@ -94,26 +102,25 @@ CrashReportDialog::CrashReportDialog(wxWindow *parent, bool duringStartup,
     // request at all. This dialog reads the feed itself rather than going
     // through the updater, so it is a second way out of the machine and has to
     // honour the policy on its own account.
-    const bool managed = cl::update::checksDisabled();
+    const char *noFeed = nullptr;
+    if (cl::update::checksDisabled())
+        noFeed = "Updates are managed by your administrator. "
+                 "Reporting this is the best way to get it fixed.";
+    else if (!kFeedOs)
+        noFeed = "CedarLogic doesn't update itself on Linux. "
+                 "Reporting this is the best way to get it fixed.";
 
-    if (managed) {
-        updateLine->SetLabel("Updates are managed by your administrator. "
-                             "Reporting this is the best way to get it fixed.");
+    if (noFeed) {
+        updateLine->SetLabel(noFeed);
         updateBtn->Hide();
     } else {
         static const char *kAppcastUrl =
             "https://taciturnaxolotl.github.io/CedarLogic/appcast.xml";
         auto feed = this->feed;
-        std::thread([feed]() {            std::string xml = cl::update::fetchAppcast(kAppcastUrl);
-#ifdef _WIN32
+        std::thread([feed]() {
+            std::string xml = cl::update::fetchAppcast(kAppcastUrl);
             feed->ok.store(!xml.empty() &&
-                           cl::update::appcastLatest(xml, "windows", feed->newest));
-#elif defined(__APPLE__)
-            feed->ok.store(!xml.empty() &&
-                           cl::update::appcastLatest(xml, "macos", feed->newest));
-#else
-            feed->ok.store(false);
-#endif
+                           cl::update::appcastLatest(xml, kFeedOs, feed->newest));
             feed->done.store(true);
         }).detach();
     }
@@ -125,7 +132,7 @@ CrashReportDialog::CrashReportDialog(wxWindow *parent, bool duringStartup,
 
     // Polled on the event loop: sleeping for the feed would freeze the dialog.
     feedPoll.SetOwner(this);
-    if (!managed) {
+    if (!noFeed) {
         current = cl::update::parseVersion(VERSION_NUMBER());
         Bind(wxEVT_TIMER, &CrashReportDialog::onFeedPoll, this);
         feedPoll.Start(100);

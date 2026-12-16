@@ -50,8 +50,7 @@
 IMPLEMENT_APP(MainApp)
 
 static cl::StartupMarker &startupMarker() {
-    static cl::StartupMarker marker(
-        wxStandardPaths::Get().GetTempDir().ToStdString());
+    static cl::StartupMarker marker(cl::crash::stateDir());
     return marker;
 }
 
@@ -121,8 +120,8 @@ bool MainApp::OnInit()
     // Arm the startup marker before anything can fail, so a crash below is
     // recognisable as a startup crash on the next launch rather than merely "a
     // crash". Cleared once the main window exists.
-    const int previousStartupFailures = startupMarker().consecutiveFailures();
-    startupMarker().arm(previousStartupFailures + 1);
+    const bool lastStartFailed = startupMarker().lastStartFailed();
+    startupMarker().arm();
 #ifdef _WIN32
     // Windows' default timer resolution (~15.6 ms) rounds wxTimer waits up to
     // the next system tick, so the 20 ms render/sim timers actually fire at
@@ -259,6 +258,10 @@ bool MainApp::OnInit()
     // look for the report, then start the program again and expect the crash
     // dialog, which is the other half of the same path.
     if (argc >= 2 && wxString(argv[1]) == "--crash-test") {
+#ifdef _WIN32
+        // MSVC's abort() reports straight to Windows, past every exception filter.
+        RaiseException(EXCEPTION_ACCESS_VIOLATION, EXCEPTION_NONCONTINUABLE, 0, NULL);
+#endif
         std::abort();
     }
 
@@ -352,12 +355,10 @@ bool MainApp::OnInit()
     // initialised further down and a crash above it means it never runs, so the
     // app can never update itself out of that state on its own.
     //
-    // One failure is treated as possibly a fluke; the dialog only pre-empts
-    // startup once it has happened twice running. Headless runs (--render and
-    // friends, used by CI) never see it, since a modal dialog would hang them.
+    // A single failed start is enough. Headless runs (--render and friends,
+    // used by CI) never see it, since a modal dialog would hang them.
     //////////////////////////////////////////////////////////////////////////
-    if (previousStartupFailures + 1 >= cl::kStartupCrashRecoveryThreshold &&
-        !renderMode().headlessRender) {
+    if (lastStartFailed && !renderMode().headlessRender) {
         if (cl::crash::showPendingCrashReport(NULL, /*duringStartup=*/true)) {
             // The releases page rather than the in-app updater: its installer
             // relaunches us, on a thread that OnInit returning would tear down.

@@ -49,7 +49,7 @@ void writeAll(int fd, const char *text) {
 }
 
 void writeTrace(int sig) {
-    int fd = open(g_logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int fd = open(g_logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
     if (fd < 0) return;
     writeAll(fd, g_header.c_str());
     writeAll(fd, "Fatal signal: ");
