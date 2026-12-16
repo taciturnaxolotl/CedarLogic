@@ -455,8 +455,7 @@ MainFrame::MainFrame(const wxString& title, string cmdFilename)
 	NativeWindow_ConfigureTitleBar(this);
 #endif
 
-	doOpenFile = (cmdFilename.size() > 0);
-	this->openedFilename = cmdFilename;
+	pendingOpenPath = cmdFilename;
 
 	offerRecovery();
 
@@ -483,7 +482,6 @@ MainFrame::MainFrame(const wxString& title, string cmdFilename)
 	// not a lock, and the main thread could start work right after it was read.
 	autosaveTimer = new wxTimer(this, AUTOSAVE_TIMER_ID);
 	applyAutosaveInterval();
-	currentTempNum = 0;
 	wxInitAllImageHandlers(); //Julian: Added to allow saving all types of image files
 
 	// Colin: for testing dynamic gates
@@ -629,93 +627,59 @@ void MainFrame::OnAbout(wxCommandEvent& WXUNUSED(event)) {
     wxMessageBox(msg, "About", wxOK | wxICON_INFORMATION, this);
 }
 
-void MainFrame::OnNew(wxCommandEvent& event) {
+void MainFrame::OnNew(wxCommandEvent& WXUNUSED(event)) {
+	replaceDocument([this]() { clearDocument(); });
+}
 
-	if (!settleUnsavedChanges()) return;
+void MainFrame::OnOpen(wxCommandEvent& WXUNUSED(event)) {
+	replaceDocument([this]() {
+		wxFileDialog dialog(this, "Open a circuit", wxEmptyString, wxEmptyString,
+			"Circuit files (*.cdl)|*.cdl", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+		dialog.SetDirectory(lastDirectory);
+		if (dialog.ShowModal() != wxID_OK) return;
+		lastDirectory = dialog.GetDirectory();
+		loadCircuitFile(dialog.GetPath().ToStdString(), false);
+	});
+}
 
+// Timers held and unsaved work settled before `replace` runs, so no dialog it shows can step the sim.
+void MainFrame::replaceDocument(const std::function<void()> &replace) {
 	pauseTimers();
+	if (settleUnsavedChanges()) replace();
+	currentCanvas->Update();
+	resumeTimers(TIMER_POLL_MS);
+}
 
-	// Clear the message queues under the lock -- the logic thread drains
-	// dGUItoLOGIC on its own (waking on msgForLogic) and pauseTimers() only stops
-	// the GUI timers, not that thread, so an unlocked clear() races it.
+// Back to an untitled blank page, with every page pointer moved to page 0 before the rest are freed.
+void MainFrame::clearDocument() {
+	// Under the lock -- the logic thread drains dGUItoLOGIC on its own.
 	{
 		wxMutexLocker lock(simBridge().mexMessages);
 		simBridge().dGUItoLOGIC.clear();
 		simBridge().dLOGICtoGUI.clear();
 	}
-
 	for (unsigned int i = 0; i < canvases.size(); i++) canvases[i]->clearCircuit();
 	gCircuit->reInitializeLogicCircuit();
 	commandProcessor->ClearCommands();
 	commandProcessor->SetMenuStrings();
-	//JV - Added so that new starts with one tab
-	for (unsigned int j = canvases.size() - 1; j > 0; j--) {
-		canvasBook->DeletePage(j);
-		canvases.erase(canvases.end() - 1);
+	showCanvasIndex(0);
+	while (canvases.size() > 1) {
+		canvasBook->DeletePage(canvases.size() - 1);
+		canvases.pop_back();
 	}
 
-	// DeletePage destroys those canvas windows, and three things were still
-	// pointing at them: this frame's current canvas, the circuit's idea of the
-	// current canvas, and the minimap's borrowed gate and wire lists. Starting
-	// a new circuit from any tab but the first then drew through freed memory.
-	// The open path below does exactly this; new never did.
-	currentCanvas = canvases[0];
-	gCircuit->setCurrentCanvas(currentCanvas);
-	currentCanvas->setMinimap(miniMap);
-
-	currentCanvas->Update(); // Render();
-	this->SetTitle(VERSION_TITLE()); // KAS
+	SetTitle(VERSION_TITLE());
 	removeTempFile();
-	currentTempNum++;
-	documentLock.release();   // the document is no longer open here
+	documentLock.release();
 	openedFilename = "";
 	recoveredFrom = "";
 	recoveredUnsaved = false;
 	loadedFileFormat = 3;  // a fresh circuit saves as v3
 	saveFormatDecided = false;
-
-	resumeTimers(TIMER_POLL_MS);
-
-}
-
-void MainFrame::OnOpen(wxCommandEvent& event) {
-	
-
-	// No stepping while the dialogs are up; the flag is left alone, a step may still be in flight.
-	pauseTimers();
-	if (!settleUnsavedChanges()) {
-		resumeTimers(TIMER_POLL_MS);
-		return;
-	}
-
-	wxString caption = "Open a circuit";
-	wxString wildcard = "Circuit files (*.cdl)|*.cdl";
-	wxString defaultFilename = "";
-	wxFileDialog dialog(this, caption, wxEmptyString, defaultFilename, wildcard, wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-	dialog.SetDirectory(lastDirectory);
-	
-	
-	if (dialog.ShowModal() == wxID_OK) {
-		lastDirectory = dialog.GetDirectory();
-		loadCircuitFile(dialog.GetPath().ToStdString());
-	}
-    currentCanvas->Update(); // Render();
-
-	resumeTimers(TIMER_POLL_MS);
-
-}
-//Edit by Joshua Lansford 2/15/07
-//Purpose of edit:  by obstracting the loading of
-//circuit files out of the onOpen rutine,
-//I can now make it so that if a circuit file
-//is specified as an argument to cedarls when
-//it starts, that cedarls can load that file
-//by calling this method.
-void MainFrame::loadCircuitFile( string fileName ){
-	loadCircuitFile(fileName, false);
 }
 
 bool MainFrame::loadCircuitFile( string fileName, bool asCopy ){
+	wxASSERT(!simTimer->IsRunning() && !idleTimer->IsRunning());
 	wxString path = fileName;
 
 	// Someone else editing this? Advisory only -- we can still open it, and
@@ -752,36 +716,17 @@ bool MainFrame::loadCircuitFile( string fileName, bool asCopy ){
 		return false;
 	}
 
+	clearDocument();
 	openedFilename = asCopy ? "" : path;
-	recoveredFrom = "";   // whatever was recovered before, this is not it
-	recoveredUnsaved = false;
 	// Not in a headless render: that is a read-only pass over the file, and
 	// taking the lock there would stomp on whoever actually has it open.
-	if (asCopy) documentLock.release();   // the previous document is closed either way
-	else if (!renderMode().headlessRender) documentLock.acquire(fileName);
+	if (!asCopy && !renderMode().headlessRender) documentLock.acquire(fileName);
 	this->SetTitle(VERSION_TITLE() + " - " +
 	               (asCopy ? wxFileName(path).GetFullName() + " (copy)" : path));
-	// Clear the queues under the lock -- the logic thread drains dGUItoLOGIC
-	// concurrently, so an unlocked flush races it.
-	{
-		wxMutexLocker lock(simBridge().mexMessages);
-		simBridge().dGUItoLOGIC.clear();
-		simBridge().dLOGICtoGUI.clear();
-	}
-	for (unsigned int i = 0; i < canvases.size(); i++) canvases[i]->clearCircuit();
-	gCircuit->reInitializeLogicCircuit();
-	commandProcessor->ClearCommands();
-	commandProcessor->SetMenuStrings();
-	//JV - Delete all but the first tab
-	for (unsigned int j = canvases.size() - 1; j > 0; j--) {
-		canvasBook->DeletePage(j);
-		canvases.erase(canvases.end()-1);
-	}
-	
+
     CircuitParse cirp(path.ToStdString(), canvases);
 	canvases = cirp.applyLoaded(loaded);
 	loadedFileFormat = cirp.getLoadedFormatCode();
-	saveFormatDecided = false;  // a freshly opened file hasn't been answered yet
 
 	//JV - Put pages back into canvas book
 	for (unsigned int i = 1; i < canvases.size(); i++) 
@@ -790,13 +735,9 @@ bool MainFrame::loadCircuitFile( string fileName, bool asCopy ){
 		oss << "Page " << (i + 1);
 		canvasBook->AddPage(canvases[i], oss.str(), (i == 0 ? true : false));
 	}
-	currentCanvas = canvases[0];
-	gCircuit->setCurrentCanvas(currentCanvas);
-	currentCanvas->setMinimap(miniMap);
+	currentCanvas->updateMiniMap();
 	mainSizer->Show(rightSplitter);
 	currentCanvas->SetFocus();
-
-	removeTempFile();
 
 	// Frame the circuit the way Space does, once the notebook has laid the pages
 	// out -- setZoomAll fits to the client size, and right after a load that size
@@ -1090,28 +1031,30 @@ bool MainFrame::settleSimulation(int maxSteps) {
 }
 
 void MainFrame::drainLogicMessages() {
-	wxCriticalSectionLocker locker(simBridge().m_critsect);
-	// Take the whole pending batch under the lock, then process it with the lock
-	// released. The old TryLock+wxYield spin pumped the GUI event loop while
-	// waiting on the logic thread, letting a menu action (undo/redo/paste)
-	// re-enter mid-drain -- the crash class #32 worked around. Holding
-	// mexMessages only for the O(1) swap removes the spin and the reentrancy.
-	deque< klsMessage::Message > batch;
 	{
-		wxMutexLocker lock(simBridge().mexMessages);
-		batch.swap(simBridge().dLOGICtoGUI);
-	}
-	while (!batch.empty()) {
-		gCircuit->parseMessage(batch.front());
-		batch.pop_front();
+		wxCriticalSectionLocker locker(simBridge().m_critsect);
+		// Take the whole pending batch under the lock, then process it with the lock
+		// released. The old TryLock+wxYield spin pumped the GUI event loop while
+		// waiting on the logic thread, letting a menu action (undo/redo/paste)
+		// re-enter mid-drain -- the crash class #32 worked around. Holding
+		// mexMessages only for the O(1) swap removes the spin and the reentrancy.
+		deque< klsMessage::Message > batch;
+		{
+			wxMutexLocker lock(simBridge().mexMessages);
+			batch.swap(simBridge().dLOGICtoGUI);
+		}
+		while (!batch.empty()) {
+			gCircuit->parseMessage(batch.front());
+			batch.pop_front();
+		}
 	}
 
 	if (mainSizer == NULL) return;
-	
-	if ( doOpenFile ) {
-		doOpenFile = false;
-		load((string)openedFilename);
-		this->SetTitle(VERSION_TITLE() + " - " + openedFilename );
+
+	if (!pendingOpenPath.empty()) {
+		wxString path;
+		path.swap(pendingOpenPath);
+		replaceDocument([this, path]() { loadCircuitFile(path.ToStdString(), false); });
 	}
 	
 	if ( gCircuit->panic ) {
@@ -1667,7 +1610,7 @@ void MainFrame::offerRecovery() {
 			continue;
 		}
 
-		doOpenFile = false;
+		pendingOpenPath.clear();
 		// As a copy, which is exactly what a snapshot is: it leaves
 		// openedFilename empty and takes no lock on the snapshot file. The
 		// path is deliberately NOT the recovered document's -- the snapshot
@@ -1771,10 +1714,6 @@ void MainFrame::unlock() {
 	for (unsigned int i = 0; i < canvases.size(); i++) {
 		canvases[i]->unlockCanvas();
 	}
-}
-
-void MainFrame::load(string filename) {
-	loadCircuitFile(filename);
 }
 
 bool MainFrame::renderToPngSkia(const wxString &path, int width, int height) {
@@ -2051,8 +1990,7 @@ bool MainFrame::renderToPdfSkia(const wxString &path, int width, int height,
 }
 
 void MainFrame::openFileFromFinder(const wxString& fileName) {
-	doOpenFile = true;
-	openedFilename = fileName;
+	pendingOpenPath = fileName;
 }
 
 void MainFrame::PreGateDrag() {

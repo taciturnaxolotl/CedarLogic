@@ -433,7 +433,7 @@ bool MainApp::OnInit()
         // of wherever a free-running timer had got to. settleSimulation drives
         // every step from now until the render.
         frame->stopTimers();
-        frame->load(cmdFilename);
+        frame->loadCircuitFile(cmdFilename, false);
         wxYield();
         // Settle the circuit before drawing it. Without this the picture caught
         // the simulation wherever the logic thread happened to have got to, so

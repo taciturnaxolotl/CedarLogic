@@ -32,6 +32,7 @@
 //#include "OscopeFrame.h"
 class OscopeFrame;
 #include "klsMiniMap.h"
+#include <functional>
 #include <thread>
 #include <atomic>
 
@@ -137,10 +138,9 @@ public:
 	
 	void PauseSim( void );
 	
-	void loadCircuitFile( string fileName );
 	// asCopy loads the contents but claims neither the path nor its lock, so
 	// Save goes to Save As and cannot overwrite what another session has open.
-	// Reports whether the file was read and put on screen.
+	// Reports whether the file was read and put on screen. Timers must be stopped.
 	bool loadCircuitFile( string fileName, bool asCopy );
 	void openFileFromFinder( const wxString& fileName );
 
@@ -162,7 +162,6 @@ public:
 	void setToolIcon(int toolId, const wxBitmapBundle& icon, const char* sfSymbol);
 	// format: 1 = v1 XML, 2 = v2 XML, 3 = v3 S-expression (the default).
 	bool save(string filename, int format = 3);
-	void load(string filename);
 	// Run the simulation until the wire states stop changing, so a headless
 	// render shows a settled circuit rather than whichever half-propagated
 	// moment the logic thread happened to reach. Stops the timers and keeps
@@ -235,6 +234,9 @@ public:
 private:
     // helper function - creates a new thread (but doesn't run it)
 	threadLogic *CreateThread();
+
+	void replaceDocument(const std::function<void()> &replace);
+	void clearDocument();
 	
 
 	vector< GUICanvas* > canvases;
@@ -290,12 +292,11 @@ private:
 	
 	// Instance variables
 	bool sizeChanged;
-	bool doOpenFile;
+	wxString pendingOpenPath;  // from Finder or the command line, opened by the next drain
 	wxString lastDirectory;
 	wxString openedFilename;
 	int loadedFileFormat = 3;  // format the current circuit was opened from (1/2/3); 3 for new
 	bool saveFormatDecided = false;  // user has answered the keep-or-migrate prompt for this file
-	unsigned int currentTempNum;
 
 	string lastSaveError; // Detailed error message from last save attempt
 	vector<string> lastSaveWarnings; // What the last successful save could not carry over
