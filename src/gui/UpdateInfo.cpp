@@ -294,10 +294,14 @@ PolicyStatus describeUpdatePolicy() {
         st.sparkleReachable = reachable;
         for (wchar_t c : sparkle) st.sparkleValue += static_cast<char>(c);
     }
-#else
+#elif defined(__APPLE__)
     st.platformNote =
         "No update policy mechanism on this platform. macOS deployments "
         "configure Sparkle through a configuration profile instead.";
+#else
+    st.platformNote =
+        "CedarLogic does not update itself on this platform. Updates come "
+        "from the package manager that installed it.";
 #endif
     return st;
 }

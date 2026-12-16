@@ -40,6 +40,7 @@
 #include "SparkleUpdater.h"
 #endif
 #ifdef _WIN32
+#include "AdminPolicy.h"
 #include "WinSparkleUpdater.h"
 #include <windows.h>
 #include <mmsystem.h>
@@ -185,17 +186,14 @@ bool MainApp::OnInit()
         out += "CedarLogic update status\n\n";
         out += std::string("Update checks: ") +
                (st.disabled ? "DISABLED by administrator policy\n" : "enabled\n");
-        if (!st.platformNote.empty()) {
-            out += "\n" + st.platformNote + "\n";
+#ifdef _WIN32
+        out += std::string("\nPolicy  ") + cl::policy::keyPath() + "\n";
+        out += "        DisableUpdateChecks";
+        if (st.policyFound) {
+            out += " = " + st.policyData + "  (" + st.policyType + ", " +
+                   st.policyView + " view)\n";
         } else {
-            out += "\nPolicy  HKLM\\SOFTWARE\\Policies\\Cedarville University\\CedarLogic\n";
-            out += "        DisableUpdateChecks";
-            if (st.policyFound) {
-                out += " = " + st.policyData + "  (" + st.policyType + ", " +
-                       st.policyView + " view)\n";
-            } else {
-                out += " is not set\n";
-            }
+            out += " is not set\n";
         }
         if (st.sparkleFound) {
             out += "\nWinSparkle  CheckForUpdates = \"" + st.sparkleValue +
@@ -204,17 +202,20 @@ bool MainApp::OnInit()
                 out +=
                     "        This value has no effect. CedarLogic is 32-bit, so\n"
                     "        the updater reads HKLM\\SOFTWARE\\WOW6432Node and never\n"
-                    "        sees the plain path. Write it in the 32-bit view, or\n"
-                    "        better, use DisableUpdateChecks above, which is read\n"
-                    "        from both views and cannot be overridden by a user.\n";
+                    "        sees the plain path. Use DisableUpdateChecks above,\n"
+                    "        which is read from both views and cannot be\n"
+                    "        overridden by a user.\n";
             } else if (!st.disabled && st.sparkleValue == "0") {
                 out +=
                     "        This is NOT the policy, and it is not enforced: a\n"
-                    "        user's own copy under HKCU overrides it. To turn\n"
-                    "        update checks off for the machine, set\n"
-                    "        DisableUpdateChecks above instead.\n";
+                    "        user's own copy under HKCU overrides it, and every\n"
+                    "        update deletes the HKLM copy. To turn update checks\n"
+                    "        off for the machine, set DisableUpdateChecks above.\n";
             }
         }
+#else
+        out += "\n" + st.platformNote + "\n";
+#endif
         exitWithStatus(out, !st.disabled,
                        argc >= 3 ? wxString(argv[2]) : wxString());
     }
