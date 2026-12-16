@@ -1,8 +1,10 @@
 #include "circuit_file_io.hpp"
+#include "legacy_cdl.hpp"
 #include "numeric.hpp"
 #include "sexpr.hpp"
 
 #include <cmath>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -179,11 +181,29 @@ static WireInstance readWire(const SNode &n) {
 	return w;
 }
 
-CircuitFile readCircuitFile(const std::string &text) {
-	size_t end = 0;
-	SNode root = parseSexpr(text, &end);
+static SNode parseDocument(const std::string &text, size_t *end) {
+	SNode root = parseSexpr(text, end);
 	if (!root.isList() || root.head() != "cedarlogic")
 		throw std::runtime_error("circuit file: not a (cedarlogic ...) document");
+	return root;
+}
+
+// §5.3 truncates (version 3.7) to 3, but only a value that fits an int may be truncated.
+static int versionOf(const SNode &root) {
+	const double v = kvNum(root, "version");
+	if (v <= std::numeric_limits<int>::min() - 1.0 || v >= std::numeric_limits<int>::max() + 1.0)
+		throw std::runtime_error("circuit file: number out of range \"" +
+		                         item(reqChild(root, "version"), 1) + "\" in (version ...)");
+	return static_cast<int>(v);
+}
+
+int readFormatVersion(const std::string &text) {
+	return versionOf(parseDocument(text.substr(bomLength(text)), nullptr));
+}
+
+CircuitFile readCircuitFile(const std::string &text) {
+	size_t end = 0;
+	SNode root = parseDocument(text, &end);
 
 	// A document is one node. Anything after it means the file was truncated,
 	// concatenated, or written by something that did not understand the format,
@@ -192,8 +212,8 @@ CircuitFile readCircuitFile(const std::string &text) {
 		throw std::runtime_error("circuit file: trailing content after the document");
 
 	CircuitFile cf;
-	cf.formatVersion = static_cast<int>(kvNum(root, "version"));
-	if (cf.formatVersion != 3)
+	cf.formatVersion = versionOf(root);
+	if (cf.formatVersion != kFormatVersion)
 		throw std::runtime_error("circuit file: unsupported formatVersion " +
 		                         std::to_string(cf.formatVersion));
 	cf.generator = kvStr(root, "generator");

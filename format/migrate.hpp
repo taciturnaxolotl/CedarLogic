@@ -34,6 +34,15 @@ struct LoadResult {
 // v3 files pass through unmigrated. Throws std::runtime_error on unreadable input.
 LoadResult loadCircuit(const std::string &text);
 
+// Whether text was saved by a newer CedarLogic than appVersion: a legacy file whose
+// <version> has a newer major, or a v3 file with a newer (version N). Never throws;
+// an unreadable file is left for loadCircuit to report.
+bool isFromNewerVersion(const std::string &text, const std::string &appVersion);
+
+// Whether fileVersion's major exceeds current's. Each is "major[.minor...]",
+// optionally followed by " | timestamp"; only the leading integer counts.
+bool isNewerMajor(const std::string &fileVersion, const std::string &current);
+
 // Run the migration handlers over an already-parsed file, rewriting it in place
 // and returning the notices. Exposed for testing; loadCircuit calls it for you.
 std::vector<MigrationNotice> migrate(CircuitFile &cf);

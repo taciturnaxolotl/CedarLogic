@@ -199,6 +199,14 @@ Page readPage(const XmlNode &p) {
 	return pg;
 }
 
+// The trimmed top-level <version>: v2 writes one, v1 none.
+std::string versionIn(const std::vector<XmlNode> &forest) {
+	std::string version;
+	for (const XmlNode &n : forest)
+		if (n.name == "version") version = trim(n.text);
+	return version;
+}
+
 } // namespace
 
 size_t bomLength(const std::string &text) {
@@ -217,6 +225,12 @@ SourceFormat detectFormat(const std::string &text) {
 	return SourceFormat::Unknown;
 }
 
+std::string legacyVersion(const std::string &text) {
+	const SourceFormat format = detectFormat(text);
+	if (format != SourceFormat::XmlV1 && format != SourceFormat::XmlV2) return "";
+	return versionIn(XmlReader(text).parseForest());
+}
+
 CircuitFile readLegacyCdl(const std::string &text) {
 	XmlReader r(text);
 	std::vector<XmlNode> forest = r.parseForest();
@@ -228,9 +242,9 @@ CircuitFile readLegacyCdl(const std::string &text) {
 	if (!circuit) throw std::runtime_error("cdl: no <circuit> element");
 
 	CircuitFile cf;
-	cf.formatVersion = 3;
-	for (const XmlNode &n : forest)
-		if (n.name == "version") cf.generator = "imported from CedarLogic " + trim(n.text);
+	cf.formatVersion = kFormatVersion;
+	const std::string version = versionIn(forest);
+	if (!version.empty()) cf.generator = "imported from CedarLogic " + version;
 
 	for (const XmlNode &child : circuit->kids)
 		if (child.name.rfind("page", 0) == 0) // "page N"

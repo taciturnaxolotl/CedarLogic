@@ -97,6 +97,16 @@ TEST_CASE("detectFormat distinguishes v1, v2, v3, and junk") {
 	CHECK(detectFormat("") == SourceFormat::Unknown);
 }
 
+TEST_CASE("legacyVersion reads only a legacy document's top-level <version>") {
+	CHECK(legacyVersion(kV1).empty());
+	CHECK(legacyVersion(kV2) == "2.3");
+	CHECK(legacyVersion("<circuit></circuit>\n<throw_away></throw_away>\n<version> 2.4.3 </version>\n"
+	                    "<circuit></circuit>") == "2.4.3");
+	CHECK(legacyVersion("(cedarlogic (version 3) (generator \"t\") (page 0 (gate \"AA_LABEL\""
+	                    " (uuid \"1\") (at 0 0) (angle 0) (param \"LABEL_TEXT\""
+	                    " \"<version>9.0.0</version>\"))))").empty());
+}
+
 TEST_CASE("readLegacyCdl maps a v1 circuit into the model") {
 	CircuitFile cf = readLegacyCdl(kV1);
 	REQUIRE(cf.pages.size() == 2);

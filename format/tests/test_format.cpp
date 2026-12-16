@@ -108,6 +108,17 @@ TEST_CASE("Reading rejects an unsupported format version") {
 	CHECK_THROWS(readCircuitFile("(cedarlogic (version 2) (generator \"old\"))"));
 }
 
+TEST_CASE("A version that cannot become an int is out of range, not undefined") {
+	const std::string doc = "(cedarlogic (version 1e10) (generator \"t\"))";
+	CHECK_THROWS_WITH_AS(readFormatVersion(doc), doctest::Contains("number out of range \"1e10\""),
+	                     std::runtime_error);
+	CHECK_THROWS_WITH_AS(readCircuitFile(doc), doctest::Contains("number out of range"),
+	                     std::runtime_error);
+	CHECK_THROWS_AS(readFormatVersion("(cedarlogic (version -1e10))"), std::runtime_error);
+	CHECK(readFormatVersion("(cedarlogic (version 3.7))") == 3);
+	CHECK(readFormatVersion("\xEF\xBB\xBF(cedarlogic (version 4))") == 4);
+}
+
 TEST_CASE("Reading rejects a non-cedarlogic document") {
 	CHECK_THROWS(readCircuitFile("(something (version 3))"));
 }

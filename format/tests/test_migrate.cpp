@@ -155,3 +155,28 @@ TEST_CASE("An absurd INPUT_BITS does not reach the shift") {
 	    " (lparam \"INPUT_BITS\" \"999999\"))))");
 	CHECK(migrate(huge).empty());
 }
+
+TEST_CASE("isNewerMajor compares only the leading major") {
+	CHECK(isNewerMajor("9.0.0", "3.1.0"));
+	CHECK_FALSE(isNewerMajor("2.4.3", "3.1.0"));
+	CHECK_FALSE(isNewerMajor("3.9.9", "3.1.0 | Dec 15 2026 10:00:00"));
+	CHECK(isNewerMajor("4.0.0 | 2026-12-15 10:00:00", "3.1.0 | Dec 15 2026 10:00:00"));
+	CHECK_FALSE(isNewerMajor("", "3.1.0"));
+}
+
+TEST_CASE("isFromNewerVersion catches newer legacy and v3 files, and nothing else") {
+	const std::string v3 = "(cedarlogic (version 3) (generator \"t\") (page 0 (gate \"AA_LABEL\""
+	                       " (uuid \"1\") (at 0 0) (angle 0) (param \"LABEL_TEXT\""
+	                       " \"<version>9.0.0</version>\"))))";
+	CHECK_FALSE(isFromNewerVersion(v3, "3.1.0"));
+	CHECK(isFromNewerVersion("(cedarlogic (version 4) (generator \"t\"))", "3.1.0"));
+	CHECK(isFromNewerVersion("\xEF\xBB\xBF(cedarlogic (version 4) (generator \"t\"))", "3.1.0"));
+	auto v2At = [](const std::string &ver) {
+		return "<circuit></circuit>\n<throw_away></throw_away>\n<version>" + ver +
+		       "</version>\n<circuit></circuit>";
+	};
+	CHECK(isFromNewerVersion(v2At("9.0.0 | 2030-01-01"), "3.1.0"));
+	CHECK_FALSE(isFromNewerVersion(v2At("2.4.3"), "3.1.0"));
+	CHECK_FALSE(isFromNewerVersion("<circuit></circuit>", "3.1.0"));
+	CHECK_FALSE(isFromNewerVersion("(cedarlogic (version 4", "3.1.0")); // unreadable: loadCircuit reports it
+}

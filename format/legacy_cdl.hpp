@@ -18,6 +18,11 @@ SourceFormat detectFormat(const std::string &text);
 // them as a symbol, and detection reads them as "not a paren".
 size_t bomLength(const std::string &text);
 
+// The trimmed top-level <version> of a v2 document, or "" for v1, v3, and junk.
+// A v3 label may contain "<version>", so the text is never searched blindly.
+// Throws std::runtime_error on malformed legacy XML.
+std::string legacyVersion(const std::string &text);
+
 // Read a legacy v1 or v2 XML .cdl into a CircuitFile. v1 and v2 share the same
 // gate/wire structure; v2 just wraps it in a decoy + <throw_away> + <version>.
 // formatVersion is set to 3 (the migration target). Throws std::runtime_error

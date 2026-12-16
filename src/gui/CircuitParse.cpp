@@ -69,31 +69,6 @@ void CircuitParse::loadFile(string fileName) {
 	this->fileName = fileName;
 }
 
-// Helper function to check if file has a breaking (major) version change
-// Returns true if fileVersion has a newer major version than currentVersion
-static bool hasBreakingVersion(const string& fileVersion, const string& currentVersion) {
-	// Extract just the version numbers (before the " | " timestamp separator)
-	size_t fileSep = fileVersion.find(" | ");
-	size_t currSep = currentVersion.find(" | ");
-
-	string fileVer = (fileSep != string::npos) ? fileVersion.substr(0, fileSep) : fileVersion;
-	string currVer = (currSep != string::npos) ? currentVersion.substr(0, currSep) : currentVersion;
-
-	// Parse version components (major.minor.patch)
-	istringstream fileStream(fileVer);
-	istringstream currStream(currVer);
-
-	int fileMajor = 0, fileMinor = 0, filePatch = 0;
-	int currMajor = 0, currMinor = 0, currPatch = 0;
-	char dot;
-
-	fileStream >> fileMajor >> dot >> fileMinor >> dot >> filePatch;
-	currStream >> currMajor >> dot >> currMinor >> dot >> currPatch;
-
-	// Only block if major version is newer (breaking changes)
-	return fileMajor > currMajor;
-}
-
 // Present the migration notices (gate renames, the decoder-width fix) from a
 // load in one dialog, instead of a modal popup per affected gate.
 static void showMigrationNotices(const std::vector<cl::MigrationNotice> &notices) {
@@ -118,18 +93,6 @@ static void showMigrationNotices(const std::vector<cl::MigrationNotice> &notices
 // that produced it.
 static const char *LAST_V2_VERSION_STRING = "2.4.3";
 
-// Pull the <version> value out of a legacy document (if present) for the
-// newer-major-version guard. Returns "" when there is no version tag.
-static string extractVersion(const string &text) {
-	const string open = "<version>", close = "</version>";
-	size_t a = text.find(open);
-	if (a == string::npos) return "";
-	a += open.size();
-	size_t b = text.find(close, a);
-	if (b == string::npos) return "";
-	return text.substr(a, b - a);
-}
-
 bool CircuitParse::readCircuit(const string &path, cl::LoadResult &out, string &error) {
 	// Read the whole file; the format library detects v1/v2/v3, skips the v2
 	// decoy, runs migrations, and hands back a plain circuit model plus notices.
@@ -139,9 +102,7 @@ bool CircuitParse::readCircuit(const string &path, cl::LoadResult &out, string &
 	string text = buf.str();
 
 	// Keep old builds of Cedar Logic from opening newer, incompatible files.
-	string version = extractVersion(text);
-	if (!version.empty() && hasBreakingVersion(version, VERSION_NUMBER_STRING()) &&
-	    !renderMode().headlessRender) {
+	if (cl::isFromNewerVersion(text, VERSION_NUMBER_STRING()) && !renderMode().headlessRender) {
 		error = "This file was made with a newer version of Cedar Logic.\n\n"
 		        "Go to 'Help\\Download Latest Version...' to open it.";
 		return false;

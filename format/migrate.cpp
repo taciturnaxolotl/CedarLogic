@@ -3,6 +3,7 @@
 #include "circuit_file_io.hpp"
 
 #include <cctype>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
@@ -144,6 +145,20 @@ std::vector<MigrationNotice> migrate(CircuitFile &cf) {
 	std::vector<MigrationNotice> notices;
 	for (Handler h : kHandlers) h(cf, notices);
 	return notices;
+}
+
+bool isNewerMajor(const std::string &fileVersion, const std::string &current) {
+	return std::strtol(fileVersion.c_str(), nullptr, 10) > std::strtol(current.c_str(), nullptr, 10);
+}
+
+bool isFromNewerVersion(const std::string &text, const std::string &appVersion) {
+	try {
+		if (detectFormat(text) == SourceFormat::SexprV3) return readFormatVersion(text) > kFormatVersion;
+		return isNewerMajor(legacyVersion(text), appVersion);
+	} catch (...) {
+		// Never throws: an unreadable file is loadCircuit's to report.
+		return false;
+	}
 }
 
 LoadResult loadCircuit(const std::string &text) {

@@ -87,8 +87,11 @@ struct Page {
 	}
 };
 
+// The newest (version N) this build reads and the one it writes.
+constexpr int kFormatVersion = 3;
+
 struct CircuitFile {
-	int formatVersion = 3;
+	int formatVersion = kFormatVersion;
 	std::string generator;
 	std::vector<Page> pages;
 	bool operator==(const CircuitFile &o) const {
