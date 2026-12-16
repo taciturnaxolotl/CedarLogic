@@ -33,8 +33,10 @@
 #include "CrashReporter.h"
 #include "CrashTrace.h"
 #include "StartupMarker.h"
+#include "wx/display.h"
 #include "wx/filename.h"
 #include "wx/utils.h"
+#include <algorithm>
 
 #ifdef __APPLE__
 #include "SparkleUpdater.h"
@@ -61,18 +63,26 @@ static cl::StartupMarker &startupMarker() {
     std::_Exit(code);
 }
 
+#ifdef _WIN32
+// A GUI-subsystem program has no console of its own, so borrow the one that
+// launched it, but only for a stream with nowhere to go (UCRT reports -2): a
+// stream the caller redirected to a file keeps its redirection.
+static void attachParentConsole() {
+    if (_fileno(stdout) >= 0 && _fileno(stderr) >= 0) return;
+    if (!::AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    FILE *unused = nullptr;
+    if (_fileno(stdout) < 0) freopen_s(&unused, "CONOUT$", "w", stdout);
+    if (_fileno(stderr) < 0) freopen_s(&unused, "CONOUT$", "w", stderr);
+}
+#endif
+
 // Print a `--...-status` report and exit. Shared by every such flag so they all
 // answer the same way: same console handling, same optional file, and an exit
 // code a deployment script can assert on.
 [[noreturn]] static void exitWithStatus(const std::string &out, bool ok,
                                         const wxString &file) {
 #ifdef _WIN32
-    // A GUI-subsystem program has no console of its own, so borrow the one that
-    // launched it. Redirection to a file works either way.
-    if (::AttachConsole(ATTACH_PARENT_PROCESS)) {
-        FILE *unused = nullptr;
-        freopen_s(&unused, "CONOUT$", "w", stdout);
-    }
+    attachParentConsole();
 #endif
     if (!file.empty()) {
         if (FILE *f = fopen(file.ToStdString().c_str(), "w")) {
@@ -330,17 +340,17 @@ bool MainApp::OnInit()
         cmdFilename = argv[2].ToStdString();
         renderOutput = argv[3].ToStdString();
         if (argc >= 6) { renderW = wxAtoi(argv[4]); renderH = wxAtoi(argv[5]); }
+    } else if (argc >= 2 && wxString(argv[1]).StartsWith("--")) {
+        // A mistyped or incomplete flag, not a file to open.
+#ifdef _WIN32
+        attachParentConsole();
+#endif
+        fprintf(stderr, "CedarLogic: unknown option or missing arguments: %s\n",
+                (const char *)wxString(argv[1]).utf8_str());
+        exitOneShot(2);
     } else if( argc >= 2 ){
 		cmdFilename = argv[1].ToStdString();
-//		logfile << "cmdFilename = " << cmdFilename << endl;
 	}
-#ifdef __WXOSX__
-	// On macOS, MacOpenFile may have been called before OnInit
-	if (cmdFilename.empty() && !pendingOpenFile.empty()) {
-		cmdFilename = pendingOpenFile;
-		pendingOpenFile.clear();
-	}
-#endif
 	//End of edit
 	//**********************************
 
@@ -462,6 +472,11 @@ bool MainApp::OnInit()
     
     mainframe = frame;
     //End of edit***********************************************
+#ifdef __WXOSX__
+    // Finder's request may have come before now, or during a startup dialog.
+    if (!pendingOpenFile.empty()) frame->openFileFromFinder(pendingOpenFile);
+    pendingOpenFile.clear();
+#endif
 
     // The main window exists, so this run is not a startup crash. Clearing the
     // marker here is what lets the next launch tell the two apart.
@@ -524,6 +539,23 @@ static wxString findResourcesDir(const wxStandardPathsBase& stdp) {
 	return candidates[0] + "/";
 }
 
+// Keep the saved window if its title bar can be grabbed on some display, else centre the default.
+static void placeMainFrame(ApplicationSettings &s) {
+	const int kMinWidth = 400, kMinHeight = 300, kTitleBar = 30, kGrabbable = 100;
+	s.mainFrameWidth = std::max(s.mainFrameWidth, kMinWidth);
+	s.mainFrameHeight = std::max(s.mainFrameHeight, kMinHeight);
+	const wxRect titleBar(s.mainFrameLeft, s.mainFrameTop, s.mainFrameWidth, kTitleBar);
+	for (unsigned i = 0; i < wxDisplay::GetCount(); i++) {
+		const wxRect visible = wxDisplay(i).GetClientArea().Intersect(titleBar);
+		if (visible.width >= kGrabbable && visible.height >= kTitleBar / 3) return;
+	}
+	const wxRect area = wxDisplay().GetClientArea();
+	s.mainFrameWidth = std::min(600, area.width);
+	s.mainFrameHeight = std::min(600, area.height);
+	s.mainFrameLeft = area.x + (area.width - s.mainFrameWidth) / 2;
+	s.mainFrameTop = area.y + (area.height - s.mainFrameHeight) / 2;
+}
+
 void MainApp::loadSettings() {
 	wxStandardPathsBase& stdp = wxStandardPaths::Get();
 	stdp.SetFileLayout(wxStandardPaths::FileLayout_XDG);
@@ -568,22 +600,21 @@ void MainApp::loadSettings() {
 	conf->Read("RefreshRate", &appConfig().appSettings.refreshRate, 16); // ms (~60 FPS)
 	conf->Read("AutosaveSeconds", &appConfig().appSettings.autosaveSeconds, 180);
 	conf->Read("TimeStep", &appConfig().appSettings.timePerStep, 25); // ms
-	appConfig().timeStepMod = appConfig().appSettings.timePerStep;
 	conf->Read("WireConnRadius", &appConfig().appSettings.wireConnRadius, 0.18f);
 	conf->Read("PinHitZone", &appConfig().appSettings.pinHitZone, 5.0f);
 	conf->Read("WireHitZone", &appConfig().appSettings.wireHitZone, 5.0f);
+	// The ranges the step slider and SettingsDialog allow; a hand-edited 0 step divides by zero.
+	ApplicationSettings &s = appConfig().appSettings;
+	s.timePerStep = std::min(std::max(s.timePerStep, 1), 500);
+	s.wireConnRadius = std::min(std::max(s.wireConnRadius, 0.05f), 1.0f);
+	s.pinHitZone = std::min(std::max(s.pinHitZone, 2.0f), 20.0f);
+	s.wireHitZone = std::min(std::max(s.wireHitZone, 2.0f), 20.0f);
+	appConfig().timeStepMod = s.timePerStep;
 	conf->Read("WireConnVisible", &appConfig().appSettings.wireConnVisible, true);
 	conf->Read("GridlineVisible", &appConfig().appSettings.gridlineVisible, true);
 	conf->Read("RightClickRotate", &appConfig().appSettings.rightClickRotate, true);
 
-	// check screen coords
-	wxScreenDC sdc;
-	if ( appConfig().appSettings.mainFrameLeft + appConfig().appSettings.mainFrameWidth > sdc.GetSize().GetWidth() ||
-		appConfig().appSettings.mainFrameTop + appConfig().appSettings.mainFrameHeight > sdc.GetSize().GetHeight() ) {
-
-		appConfig().appSettings.mainFrameWidth = appConfig().appSettings.mainFrameHeight = 600;
-		appConfig().appSettings.mainFrameLeft = appConfig().appSettings.mainFrameTop = 20;
-	}
+	placeMainFrame(s);
 }
 
 int MainApp::OnExit() {
@@ -632,7 +663,7 @@ void MainApp::MacOpenFile(const wxString& fileName)
 		mainframe->openFileFromFinder(fileName);
 	} else {
 		// Store for later - OnInit hasn't completed yet
-		pendingOpenFile = fileName.ToStdString();
+		pendingOpenFile = fileName;
 	}
 }
 #endif

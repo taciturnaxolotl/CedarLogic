@@ -57,7 +57,7 @@ public:
 	virtual int OnExit();
 #ifdef __WXOSX__
 	virtual void MacOpenFile(const wxString& fileName);
-	string pendingOpenFile;
+	wxString pendingOpenFile;  // until mainframe exists to take it
 #endif
 
 public:
