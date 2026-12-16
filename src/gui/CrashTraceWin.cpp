@@ -2,12 +2,14 @@
    Project: CEDAR Logic Simulator
 
    CrashTraceWin: the Windows half of CrashTrace. Walks and symbolizes the
-   faulting stack with dbghelp, then hands the crash to the reporter.
+   faulting stack with dbghelp on a standby thread, then hands the crash to the
+   reporter.
 *****************************************************************************/
 
 #include "CrashPlatform.h"
 #include "CrashTrace.h"
 
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -28,11 +30,26 @@ std::string g_symbolSearchPath;
 // Usually crashpad's. A process has one filter, so we hand every crash on to it.
 LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter;
 
-// No allocation and no CRT buffering, for a stack too exhausted to afford either.
-void rawWriteLine(HANDLE h, const char *s) {
-    if (h == INVALID_HANDLE_VALUE || !s) return;
-    DWORD wrote = 0;
-    WriteFile(h, s, (DWORD)strlen(s), &wrote, NULL);
+// The crash handed to the standby thread, and the events either side of it.
+EXCEPTION_POINTERS *g_crashPointers;
+HANDLE g_crashThread;
+HANDLE g_crashed;
+HANDLE g_traceWritten;
+HANDLE g_standby;
+// A bound, not a measurement: loading the large static .pdb cold; tune after timing --crash-test.
+const DWORD kTraceTimeoutMs = 15000;
+
+// Built in full before the file is opened, so a stall mid-walk leaves no header-only trace.
+char g_trace[64 * 1024];
+size_t g_traceLen;
+
+void appendf(const char *fmt, ...) {
+    const size_t room = sizeof(g_trace) - g_traceLen;
+    va_list args;
+    va_start(args, fmt);
+    const int n = vsnprintf(g_trace + g_traceLen, room, fmt, args);
+    va_end(args);
+    if (n > 0) g_traceLen += (size_t)n < room ? (size_t)n : room - 1;
 }
 
 // Shorten a compiler-emitted absolute source path to a repo-relative one with
@@ -48,6 +65,14 @@ const char *shortSourcePath(const char *full, char *buf, size_t bufLen) {
     return buf;
 }
 
+// File name only: the full path can carry the user's name into a public issue.
+const char *moduleFileName(DWORD64 base, char *buf, DWORD len) {
+    buf[0] = '\0';
+    GetModuleFileNameA((HMODULE)base, buf, len);
+    const char *slash = strrchr(buf, '\\');
+    return slash ? slash + 1 : buf;
+}
+
 // Pass the exception to the filter we displaced, with the original record, so
 // the reporter sees the fault itself rather than wherever we happened to give
 // up. EXCEPTION_CONTINUE_SEARCH when there is nobody behind us, which leaves
@@ -56,40 +81,10 @@ LONG chainToPreviousFilter(EXCEPTION_POINTERS *ep) {
     return g_previousFilter ? g_previousFilter(ep) : EXCEPTION_CONTINUE_SEARCH;
 }
 
-// On an otherwise-unhandled crash, walk the faulting thread's stack, symbolize
-// it against the .pdb shipped next to the exe, and write a readable trace to
-// %TEMP%\CedarLogic_crashtrace.log. Turns "it just crashed" into an actual
-// function + file:line, which matters for a GUI app where the nastiest bugs
-// only surface through live interaction and can't be caught under a debugger.
-//
-// Writes the file and hands the crash on. A message box here pumps messages
-// back into a dead process, faults, and re-enters this handler over its own
-// report.
-LONG WINAPI writeCrashTrace(EXCEPTION_POINTERS *ep) {
-    // Never reset: a second fault must not truncate the first one's report.
-    static LONG entered = 0;
-    if (InterlockedExchange(&entered, 1) != 0) return chainToPreviousFilter(ep);
-
-    const std::string &logPath = g_crashLogPath;
+// Walk the faulting thread's stack, symbolize it against the .pdb shipped next
+// to the exe, and write a readable trace for the next launch to offer.
+void writeSymbolizedTrace(EXCEPTION_POINTERS *ep, HANDLE thread) {
     const DWORD code = ep->ExceptionRecord->ExceptionCode;
-
-    // One guard page left. The walk below needs far more and would fault again.
-    if (code == EXCEPTION_STACK_OVERFLOW) {
-        HANDLE h = CreateFileA(logPath.c_str(), GENERIC_WRITE, 0, NULL,
-                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        rawWriteLine(h, g_crashHeader.c_str());
-        rawWriteLine(h,
-                     "Stack overflow (0xC00000FD).\n\n"
-                     "  No stack trace: unwinding needs stack this crash has "
-                     "already used up.\n"
-                     "  Almost always unbounded recursion.\n");
-        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
-        return chainToPreviousFilter(ep);
-    }
-
-    FILE *f = fopen(logPath.c_str(), "wb"); // binary: clean '\n', no '\r\n'
-    if (f == NULL) return chainToPreviousFilter(ep);
-
     HANDLE proc = GetCurrentProcess();
     // NO_PROMPTS: dbghelp otherwise opens its own dialogs from a dead process.
     SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_DEFERRED_LOADS | SYMOPT_UNDNAME |
@@ -98,8 +93,8 @@ LONG WINAPI writeCrashTrace(EXCEPTION_POINTERS *ep) {
                                                    : g_symbolSearchPath.c_str(),
                   TRUE);
 
-    fputs(g_crashHeader.c_str(), f);
-    fprintf(f, "Unhandled exception 0x%08lX at %p\n",
+    appendf("%s", g_crashHeader.c_str());
+    appendf("Unhandled exception 0x%08lX at %p\n",
             code, ep->ExceptionRecord->ExceptionAddress);
 
     // For an access violation, ExceptionInformation[0] is 0=read/1=write/8=DEP
@@ -107,7 +102,7 @@ LONG WINAPI writeCrashTrace(EXCEPTION_POINTERS *ep) {
     if (code == EXCEPTION_ACCESS_VIOLATION &&
         ep->ExceptionRecord->NumberParameters >= 2) {
         ULONG_PTR kind = ep->ExceptionRecord->ExceptionInformation[0];
-        fprintf(f, "  %s address 0x%p\n",
+        appendf("  %s address 0x%p\n",
                 kind == 1 ? "write to" : kind == 8 ? "execute at" : "read from",
                 (void *)ep->ExceptionRecord->ExceptionInformation[1]);
     }
@@ -116,13 +111,13 @@ LONG WINAPI writeCrashTrace(EXCEPTION_POINTERS *ep) {
     // can be mapped back to a source line with the .pdb offline.
     DWORD64 faultBase = SymGetModuleBase64(proc, (DWORD64)ep->ExceptionRecord->ExceptionAddress);
     if (faultBase) {
-        char mod[MAX_PATH] = {};
-        GetModuleFileNameA((HMODULE)faultBase, mod, MAX_PATH);
-        fprintf(f, "  fault at %s +0x%llx (base 0x%llx)\n", mod,
+        char mod[MAX_PATH];
+        appendf("  fault at %s +0x%llx (base 0x%llx)\n",
+                moduleFileName(faultBase, mod, MAX_PATH),
                 (unsigned long long)((DWORD64)ep->ExceptionRecord->ExceptionAddress - faultBase),
                 (unsigned long long)faultBase);
     }
-    fprintf(f, "\n");
+    appendf("\n");
 
     // StackWalk64 mutates the CONTEXT as it unwinds; the OS still needs the real
     // one to bucket the crash, so walk a copy.
@@ -145,7 +140,7 @@ LONG WINAPI writeCrashTrace(EXCEPTION_POINTERS *ep) {
 #endif
     int resolved = 0;
     for (int i = 0; i < 96; i++) {
-        if (!StackWalk64(machine, proc, GetCurrentThread(), &frame, ctx, NULL,
+        if (!StackWalk64(machine, proc, thread, &frame, ctx, NULL,
                          SymFunctionTableAccess64, SymGetModuleBase64, NULL))
             break;
         if (frame.AddrPC.Offset == 0) break;
@@ -163,21 +158,19 @@ LONG WINAPI writeCrashTrace(EXCEPTION_POINTERS *ep) {
             DWORD lineDisp = 0;
             if (SymGetLineFromAddr64(proc, addr, &lineDisp, &line)) {
                 char rel[MAX_PATH];
-                fprintf(f, "  %-42s %s:%lu\n", sym->Name,
+                appendf("  %-42s %s:%lu\n", sym->Name,
                         shortSourcePath(line.FileName, rel, sizeof(rel)), line.LineNumber);
             } else {
-                fprintf(f, "  %s +0x%llx\n", sym->Name, (unsigned long long)disp);
+                appendf("  %s +0x%llx\n", sym->Name, (unsigned long long)disp);
             }
         } else {
             DWORD64 base = SymGetModuleBase64(proc, addr);
             if (base) {
-                char mod[MAX_PATH] = {};
-                GetModuleFileNameA((HMODULE)base, mod, MAX_PATH);
-                const char *slash = strrchr(mod, '\\');
-                fprintf(f, "  %s +0x%llx\n", slash ? slash + 1 : mod,
+                char mod[MAX_PATH];
+                appendf("  %s +0x%llx\n", moduleFileName(base, mod, MAX_PATH),
                         (unsigned long long)(addr - base));
             } else {
-                fprintf(f, "  0x%llx\n", (unsigned long long)addr);
+                appendf("  0x%llx\n", (unsigned long long)addr);
             }
         }
     }
@@ -197,14 +190,46 @@ LONG WINAPI writeCrashTrace(EXCEPTION_POINTERS *ep) {
                 default:          state = "symbols of some other kind"; break;
             }
         }
-        fprintf(f, "\n  No names above: %s.\n  Looked in: %s\n", state,
-                g_symbolSearchPath.empty() ? "(dbghelp's default path)"
-                                           : g_symbolSearchPath.c_str());
+        appendf("\n  No names above: %s.\n  Looked in: %s\n", state,
+                g_symbolSearchPath.empty() ? "dbghelp's default path"
+                                           : "the folder CedarLogic.exe runs from");
     }
 
-    fflush(f);
-    fclose(f);
+    HANDLE h = CreateFileA(g_crashLogPath.c_str(), GENERIC_WRITE, 0, NULL,
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD wrote = 0;
+    WriteFile(h, g_trace, (DWORD)g_traceLen, &wrote, NULL);
+    CloseHandle(h);
+}
 
+// Started at install and idle until a crash. Its own stack survives a stack
+// overflow, and a fault inside dbghelp stays here instead of replacing the crash.
+DWORD WINAPI standbyTraceThread(LPVOID) {
+    WaitForSingleObject(g_crashed, INFINITE);
+    __try {
+        writeSymbolizedTrace(g_crashPointers, g_crashThread);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    SetEvent(g_traceWritten);
+    return 0;
+}
+
+// Installed after crashpad, whose filter never returns; the bounded wait trades the local trace for the report.
+LONG WINAPI writeCrashTrace(EXCEPTION_POINTERS *ep) {
+    // Never reset: a second fault must not truncate the first one's report.
+    static LONG entered = 0;
+    if (InterlockedExchange(&entered, 1) != 0) return chainToPreviousFilter(ep);
+
+    if (g_traceWritten) {
+        g_crashPointers = ep;
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+                        &g_crashThread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+        SetEvent(g_crashed);
+        // The standby thread is gone if this crash came during ExitProcess.
+        const HANDLE done[] = {g_traceWritten, g_standby};
+        WaitForMultipleObjects(2, done, FALSE, kTraceTimeoutMs);
+    }
     return chainToPreviousFilter(ep);
 }
 
@@ -222,10 +247,16 @@ void installPlatformHandler(const std::string &logPath, const std::string &heade
     g_crashLogPath = logPath;
     g_crashHeader = header;
     g_symbolSearchPath = exeDirectory();
+    g_crashed = CreateEventW(NULL, TRUE, FALSE, NULL);
+    g_traceWritten = CreateEventW(NULL, TRUE, FALSE, NULL);
+    g_standby = g_crashed && g_traceWritten
+                    ? CreateThread(NULL, 0, standbyTraceThread, NULL, 0, NULL)
+                    : NULL;
+    if (!g_standby) g_traceWritten = NULL;  // no thread to wait for: hand crashes straight on
     g_previousFilter = SetUnhandledExceptionFilter(writeCrashTrace);
 }
 
-// The overflow branch of writeCrashTrace already runs on the one guard page Windows leaves.
+// The filter only signals the standby thread, which walks the stack on its own.
 void giveThisThreadASignalStack() {}
 
 }  // namespace crash
