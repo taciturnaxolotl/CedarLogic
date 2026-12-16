@@ -149,8 +149,9 @@ because legacy documents leave it out and it means nothing outside its own wire.
 
 `-1` is a sentinel rather than an id. It makes the editor assign a fresh id, which renumbers
 the gate and orphans `connect` nodes that reference it. A writer MUST emit ids as non-negative
-decimal integers, and SHOULD keep them within 2^32 - 1, which is respected in all conversion
-cases above on all current platforms CedarLogic supports.
+decimal integers no greater than 1073741823 (half of a 32-bit `long`), and a reader MUST reject
+a larger one. The editor stores ids in a `long`, which is 32 bits on Windows, and numbers new
+objects upward from the largest id it loaded, so the headroom keeps that count from wrapping.
 
 Coordinates lose precision in two stages. The format library parses `<position>` as a double
 (section 12). The editor then reads that value again as a float, so the editor as a whole
@@ -1013,7 +1014,8 @@ set:
 - `circuit file: trailing content after the document`
 - `circuit file: segment orientation "X" is not h or v`
 - `circuit file: identifier is not a decimal integer "x" in (uuid ...)`,
-  `circuit file: empty identifier "" in (ids ...)`
+  `circuit file: empty identifier "" in (ids ...)`,
+  `circuit file: identifier out of range "x" in (uuid ...)`
 - `circuit file: missing (name ...)` and `circuit file: malformed value in (name ...)`,
   where `name` is the head of the enclosing list. That head is empty when it is not a bare
   symbol, so `circuit file: malformed value in ( ...)` is a message you can actually see

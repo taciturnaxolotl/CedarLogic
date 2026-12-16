@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <limits>
 #include <string>
 
 namespace cl {
@@ -22,7 +24,12 @@ namespace cl {
 // An empty id is refused only where the id is an identity that other things point
 // at, which is a gate uuid or a wire id. A segment label may be absent: legacy
 // documents leave it out, and it means nothing outside its own wire.
+//
+// An id above kMaxId is refused too, since the editor counts new ids up from the largest loaded.
 void requireId(const std::string &text, const std::string &what, bool allowEmpty = true);
+
+// Half of a 32-bit long (Windows), leaving the editor room to keep counting past a loaded id.
+constexpr unsigned long kMaxId = std::numeric_limits<std::int32_t>::max() / 2;
 
 // `what` is the context shown in the message, e.g. "(at ...)" or "<position>".
 double parseDouble(const std::string &text, const std::string &what);

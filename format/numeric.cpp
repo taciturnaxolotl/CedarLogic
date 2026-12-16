@@ -1,6 +1,7 @@
 #include "numeric.hpp"
 
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <locale>
 #include <sstream>
@@ -62,6 +63,7 @@ void requireId(const std::string &text, const std::string &what, bool allowEmpty
 	}
 	for (char c : text)
 		if (c < '0' || c > '9') bad(text, what, "identifier is not a decimal integer");
+	if (std::strtoull(text.c_str(), nullptr, 10) > kMaxId) bad(text, what, "identifier out of range");
 }
 
 bool inRange(double v) {

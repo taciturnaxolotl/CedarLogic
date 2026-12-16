@@ -119,6 +119,23 @@ TEST_CASE("A version that cannot become an int is out of range, not undefined") 
 	CHECK(readFormatVersion("\xEF\xBB\xBF(cedarlogic (version 4))") == 4);
 }
 
+TEST_CASE("An id the editor could not count past is an error") {
+	CHECK_NOTHROW(requireId("1073741823", "t"));
+	CHECK_NOTHROW(requireId("0001073741823", "t"));
+	for (const char *id : {"1073741824", "2147483648", "4294967296", "99999999999999999999999"})
+		CHECK_THROWS_WITH_AS(requireId(id, "t"), doctest::Contains("identifier out of range"),
+		                     std::runtime_error);
+	CHECK_THROWS_WITH_AS(
+	    readCircuitFile("(cedarlogic (version 3) (generator \"t\") (page 0"
+	                    " (gate \"AA_AND2\" (uuid \"2147483648\") (at 0 0) (angle 0))))"),
+	    doctest::Contains("identifier out of range \"2147483648\" in (uuid ...)"), std::runtime_error);
+	CHECK_THROWS_WITH_AS(
+	    loadCircuit("<circuit><page 0><wire><ID>4294967296</ID><shape>"
+	                "<hsegment><ID>0</ID><points>0,0,1,0</points></hsegment>"
+	                "</shape></wire></page 0></circuit>"),
+	    doctest::Contains("identifier out of range \"4294967296\" in <wire><ID>"), std::runtime_error);
+}
+
 TEST_CASE("Reading rejects a non-cedarlogic document") {
 	CHECK_THROWS(readCircuitFile("(something (version 3))"));
 }
@@ -292,6 +309,9 @@ TEST_CASE("An id that is not a decimal integer is an error") {
 	    readCircuitFile("(cedarlogic (version 3) (generator \"t\") (page 0"
 	                    " (wire (ids \"\") (seg \"0\" h (pts 0 0 1 0)))))"),
 	    std::runtime_error);
+	// A negative id is not a decimal integer: "-1" is the editor's "assign one" sentinel.
+	CHECK_THROWS_WITH_AS(requireId("-1", "t"), doctest::Contains("not a decimal integer"),
+	                     std::runtime_error);
 	// A segment label may be absent. Legacy documents leave it out.
 	CHECK_NOTHROW(loadCircuit("<circuit><page 0><wire><ID>5</ID><shape>"
 	                          "<hsegment><points>0,0,1,0</points></hsegment>"
