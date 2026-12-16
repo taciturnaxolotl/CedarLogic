@@ -4,6 +4,7 @@
 #include <string>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 using namespace std;
 #include "logic_gate.h"
 #include "logic_circuit.h"
@@ -37,33 +38,16 @@ void Gate_ADDER::gateProcess( void ) {
 	vector< StateType > inBusB = getInputBusState("IN_B");
 	unsigned long inB = bus_to_ulong( inBusB );
 	
-	// Do the addition:
-	unsigned long sum = inA + inB;
-
-	// Add in the carry bit:
-	if( getInputState("carry_in") == ONE ) sum++;
-
-	// Convert the sum back to binary (with an extra bit):
-	vector< StateType > preOutBus = ulong_to_bus( sum, inBits + 1 );
-	vector< StateType > outBus = ulong_to_bus( sum, inBits );
-
-	// Decide if there was a carry output:
-	StateType carryOut = preOutBus[inBits];
-	if( inBits >= 32 ) {
-		// Fix the carry out if we are using 32-bit arithmetic:
-		unsigned long long longA = inA;
-		unsigned long long longB = inB;
-		unsigned long long sum = longA + longB;
-		if( sum > 0xFFFFFFFF ) {
-			carryOut = ONE;
-		}
-	}
+	// Added in 64 bits so a 32-bit sum keeps its carry where unsigned long is 32 bits (Windows).
+	uint64_t total = uint64_t( inA ) + inB + ( getInputState("carry_in") == ONE ? 1 : 0 );
+	vector< StateType > outBus = ulong_to_bus( (unsigned long)total, inBits );
+	StateType carryOut = ( (total >> inBits) & 1 ) ? ONE : ZERO;
 
 	// Determine overflow:
 	StateType overflow = UNKNOWN;
 	StateType lastBitA = (inBusA[inBits-1] == ONE) ? ONE : ZERO;
 	StateType lastBitB = (inBusB[inBits-1] == ONE) ? ONE : ZERO;
-	StateType lastBitSum = (preOutBus[inBits-1] == ONE) ? ONE : ZERO;
+	StateType lastBitSum = outBus[inBits-1];
 	if( lastBitA != lastBitB ) {
 		// Differing input signs. No overflow:
 		overflow = ZERO;

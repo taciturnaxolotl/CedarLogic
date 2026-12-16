@@ -223,6 +223,34 @@ TEST_CASE("2-bit ADDER computes sum and carry") {
 	CHECK(c.getWireState(wCout) == ONE);  // carry out of a 2-bit add
 }
 
+// At 32 bits the sum was taken in unsigned long, which is 32 bits on Windows,
+// so a carry made only by carry_in was lost (the old fix-up ignored carry_in).
+TEST_CASE("a 32-bit ADDER carries out of 0xFFFFFFFF + 0 + carry_in") {
+	Circuit c;
+	IDType add = c.newGate("ADDER");
+	c.setGateParameter(add, "INPUT_BITS", "32");
+	IDType a = c.newGate("DRIVER"), b = c.newGate("DRIVER"), cin = makeDriver(c, 1);
+	c.setGateParameter(a, "OUTPUT_BITS", "32");
+	c.setGateParameter(a, "OUTPUT_NUM", "4294967295");
+	c.setGateParameter(b, "OUTPUT_BITS", "32");
+	c.setGateParameter(b, "OUTPUT_NUM", "0");
+	for (int i = 0; i < 32; i++) {
+		IDType wa = c.newWire(), wb = c.newWire();
+		c.connectGateOutput(a, "OUT_" + std::to_string(i), wa);
+		c.connectGateInput(add, "IN_" + std::to_string(i), wa);
+		c.connectGateOutput(b, "OUT_" + std::to_string(i), wb);
+		c.connectGateInput(add, "IN_B_" + std::to_string(i), wb);
+	}
+	IDType wCin = c.newWire(), wCout = c.newWire(), wTop = c.newWire();
+	c.connectGateOutput(cin, "OUT_0", wCin);
+	c.connectGateInput(add, "carry_in", wCin);
+	c.connectGateOutput(add, "carry_out", wCout);
+	c.connectGateOutput(add, "OUT_31", wTop);
+	stepN(c, 5);
+	CHECK(c.getWireState(wTop) == ZERO);
+	CHECK(c.getWireState(wCout) == ONE);
+}
+
 TEST_CASE("2-bit COMPARE magnitude comparator") {
 	// Build a comparator over 2-bit A (IN) and B (IN_B), read one output pin.
 	// The cascade inputs (in_A_equal_B/greater/less) are left floating, which
@@ -834,6 +862,23 @@ TEST_CASE("renaming a FROM carries a wire on two of its pins to the new net") {
 	c.setGateParameter(from, "JUNCTION_ID", "B");
 	stepN(c, 3);
 	CHECK(c.getWireState(w) == HI_Z);
+}
+
+// Re-sending the current name must be a no-op, not a leave that deletes the
+// net (its only user) before rejoining a fresh, unlinked one.
+TEST_CASE("re-sending a junction's own name keeps its net") {
+	Circuit c;
+	IDType node = c.newGate("FROM");
+	c.setGateParameter(node, "JUNCTION_ID", "A");
+	IDType drv = makeDriver(c, 1), wSrc = c.newWire(), w = c.newWire();
+	c.connectGateOutput(drv, "OUT_0", wSrc);
+	c.connectGateInput(node, "IN_0", wSrc);
+	c.connectGateInput(node, "IN_1", w);
+	stepN(c, 3);
+	REQUIRE(c.getWireState(w) == ONE);
+	c.setGateParameter(node, "JUNCTION_ID", "A");
+	stepN(c, 3);
+	CHECK(c.getWireState(w) == ONE);
 }
 
 // The schema is what typed validation would check a gate's params against, so
