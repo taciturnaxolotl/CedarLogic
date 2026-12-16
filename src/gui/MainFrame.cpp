@@ -587,18 +587,13 @@ void MainFrame::OnClose(wxCloseEvent& event) {
 
 	// Allow the user to save the file, unless we are in the midst of terminating the app!!, KAS 4/26/07	
 	// destroy postpones destruction until wxWidgets cleans up, KAS 4/26/07
-	if (destroy || settleUnsavedChanges() || !event.CanVeto()) destroy = true;
-	else event.Veto();
-	
-	resumeTimers(TIMER_POLL_MS);
-
-	if (destroy)
-	{
-		removeTempFile();
+	if (!destroy && !settleUnsavedChanges() && event.CanVeto()) {
+		event.Veto();
+		resumeTimers(TIMER_POLL_MS);
+		return;
 	}
-	else
-	{
-	}
+	destroy = true;
+	removeTempFile();
 
 	//Edit by Joshua Lansford 10/18/07
 	//KAS replaced the destroy method with a close method.
@@ -612,7 +607,7 @@ void MainFrame::OnClose(wxCloseEvent& event) {
 	//in it never was being called.
 	//See 
 	//http://www.wxwidgets.org/manuals/stable/wx_windowdeletionoverview.html
-	if (destroy) this->Destroy();
+	this->Destroy();
 }
 
 void MainFrame::OnQuit(wxCommandEvent& WXUNUSED(event)) {
@@ -652,14 +647,17 @@ void MainFrame::replaceDocument(const std::function<void()> &replace) {
 
 // Back to an untitled blank page, with every page pointer moved to page 0 before the rest are freed.
 void MainFrame::clearDocument() {
-	// Under the lock -- the logic thread drains dGUItoLOGIC on its own.
-	{
-		wxMutexLocker lock(simBridge().mexMessages);
-		simBridge().dGUItoLOGIC.clear();
-		simBridge().dLOGICtoGUI.clear();
-	}
 	for (unsigned int i = 0; i < canvases.size(); i++) canvases[i]->clearCircuit();
-	gCircuit->reInitializeLogicCircuit();
+	{
+		// Waits out the logic thread's current batch, so none of its replies about the old circuit outlive this.
+		wxCriticalSectionLocker barrier(simBridge().m_critsect);
+		{
+			wxMutexLocker lock(simBridge().mexMessages);
+			simBridge().dGUItoLOGIC.clear();
+			simBridge().dLOGICtoGUI.clear();
+		}
+		gCircuit->reInitializeLogicCircuit();
+	}
 	commandProcessor->ClearCommands();
 	commandProcessor->SetMenuStrings();
 	showCanvasIndex(0);
@@ -1032,22 +1030,15 @@ bool MainFrame::settleSimulation(int maxSteps) {
 }
 
 void MainFrame::drainLogicMessages() {
+	// Swap under mexMessages, then parse unlocked: parsing may send, and must never wait on a logic batch.
+	deque< klsMessage::Message > batch;
 	{
-		wxCriticalSectionLocker locker(simBridge().m_critsect);
-		// Take the whole pending batch under the lock, then process it with the lock
-		// released. The old TryLock+wxYield spin pumped the GUI event loop while
-		// waiting on the logic thread, letting a menu action (undo/redo/paste)
-		// re-enter mid-drain -- the crash class #32 worked around. Holding
-		// mexMessages only for the O(1) swap removes the spin and the reentrancy.
-		deque< klsMessage::Message > batch;
-		{
-			wxMutexLocker lock(simBridge().mexMessages);
-			batch.swap(simBridge().dLOGICtoGUI);
-		}
-		while (!batch.empty()) {
-			gCircuit->parseMessage(batch.front());
-			batch.pop_front();
-		}
+		wxMutexLocker lock(simBridge().mexMessages);
+		batch.swap(simBridge().dLOGICtoGUI);
+	}
+	while (!batch.empty()) {
+		gCircuit->parseMessage(batch.front());
+		batch.pop_front();
 	}
 
 	if (mainSizer == NULL) return;

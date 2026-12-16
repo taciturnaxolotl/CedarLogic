@@ -6,15 +6,17 @@
    (Workstream C); reach it via simBridge() instead of wxGetApp().
 
    ---- Threading model ----------------------------------------------------
-   Two locks nest in a fixed order: take m_critsect first, then mexMessages --
-   both message-drain sites (threadLogic::checkMessages and MainFrame::drainLogicMessages)
-   do exactly that. Preserve that order; the reverse risks deadlock.
+   Two locks nest in a fixed order: take m_critsect first, then mexMessages.
+   Preserve that order; the reverse risks deadlock.
+
+   The logic thread holds m_critsect for each whole batch it runs, replies
+   included. MainFrame::clearDocument takes it to clear both queues and
+   reinitialise the core, so no reply about the old circuit can arrive after.
 
    Drain protocol: each drain site takes mexMessages only long enough to swap
    the pending deque into a local, then processes the local with the lock
-   released (so parseMessage may re-take mexMessages to send a reply). Anything
-   that clears the queues (New/Open) must also hold mexMessages -- the logic
-   thread drains dGUItoLOGIC on its own loop, independent of the GUI timers.
+   released (so parseMessage may re-take mexMessages to send a reply). The GUI
+   drain takes no m_critsect: it would only make it wait out a logic batch.
 *****************************************************************************/
 
 #pragma once
@@ -30,8 +32,7 @@ class threadLogic;
 
 class SimBridge {
 public:
-	// Coarse lock for the background-thread lifecycle: guards the thread
-	// pointers below and wraps the message-drain sections.
+	// Guards the thread pointer below, and is the reset barrier described above.
 	wxCriticalSection m_critsect;
 
 	// Posted by the logic thread as it exits so OnQuit can block on teardown.

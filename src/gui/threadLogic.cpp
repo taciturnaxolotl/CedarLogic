@@ -54,11 +54,9 @@ void *threadLogic::Entry() {
 }
 
 void threadLogic::checkMessages() {
+	// Held for the whole batch, replies included: it is the barrier MainFrame::clearDocument resets behind.
 	wxCriticalSectionLocker locker(simBridge().m_critsect);
-	// Take the whole pending batch under the lock, then process it with the lock
-	// released. Holding mexMessages only for the O(1) swap avoids the old
-	// TryLock+wxYield busy-spin, and lets parseMessage's STEPSIM path re-take
-	// mexMessages (via sendMessage) without relying on the mutex being recursive.
+	// mexMessages only for the swap, so sendMessage can re-take it while the batch runs.
 	deque< klsMessage::Message > batch;
 	{
 		wxMutexLocker lock(simBridge().mexMessages);
