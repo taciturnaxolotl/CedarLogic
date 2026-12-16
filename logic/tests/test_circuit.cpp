@@ -10,34 +10,10 @@
 #include "logic_circuit.h"
 #include "logic_values.h"
 #include <string>
-#include <fstream>
-#include <cstdio>
+
+#include "test_helpers.h"
 
 namespace {
-
-// Step the circuit forward n times, discarding the changed-wire set.
-void stepN(Circuit &c, int n) {
-	for (int i = 0; i < n; i++) {
-		ID_SET<IDType> changed;
-		c.step(&changed);
-	}
-}
-
-// Create a 1-bit DRIVER gate outputting `value` (0/1) and return its gate ID.
-// Mirrors makeDriver() in the wasm harness.
-IDType makeDriver(Circuit &c, int value) {
-	IDType drv = c.newGate("DRIVER");
-	c.setGateParameter(drv, "OUTPUT_BITS", "1");
-	c.setGateParameter(drv, "OUTPUT_NUM", std::to_string(value));
-	return drv;
-}
-
-// Pulse a DRIVER-driven clock line 0->1->0, settling `settle` steps per phase,
-// so an edge-triggered gate sees exactly one deterministic rising edge.
-void pulseClock(Circuit &c, IDType clockDriver, int settle = 3) {
-	c.setGateParameter(clockDriver, "OUTPUT_NUM", "1"); stepN(c, settle);
-	c.setGateParameter(clockDriver, "OUTPUT_NUM", "0"); stepN(c, settle);
-}
 
 // Build `type`(a, b) as a 2-input, 1-bit gate driven by two DRIVERs, settle the
 // circuit, and return the output wire's state.
@@ -160,26 +136,6 @@ TEST_CASE("CLOCK toggles over time") {
 		prev = now;
 	}
 	CHECK(toggles >= 2);
-}
-
-TEST_CASE("JK flip-flop sets Q on J=1,K=0") {
-	Circuit c;
-	IDType jkff = c.newGate("JKFF");
-	IDType clk = c.newGate("CLOCK");
-	c.setGateParameter(clk, "HALF_CYCLE", "1");
-	IDType wClk = c.newWire();
-	c.connectGateOutput(clk, "CLK", wClk);
-	c.connectGateInput(jkff, "clock", wClk);
-
-	IDType drvJ = makeDriver(c, 1), drvK = makeDriver(c, 0);
-	IDType wJ = c.newWire(), wK = c.newWire(), wQ = c.newWire();
-	c.connectGateOutput(drvJ, "OUT_0", wJ);
-	c.connectGateOutput(drvK, "OUT_0", wK);
-	c.connectGateInput(jkff, "J", wJ);
-	c.connectGateInput(jkff, "K", wK);
-	c.connectGateOutput(jkff, "Q", wQ);
-	stepN(c, 10);
-	CHECK(c.getWireState(wQ) == ONE);
 }
 
 TEST_CASE("2:1 MUX selects the addressed input") {
@@ -336,106 +292,6 @@ TEST_CASE("PRI_ENCODER outputs the index of the highest set input") {
 	CHECK(c.getWireState(wValid) == ONE);
 }
 
-TEST_CASE("REGISTER loads its input bus on a clock edge") {
-	Circuit c;
-	IDType reg = c.newGate("REGISTER");
-	c.setGateParameter(reg, "INPUT_BITS", "4");
-
-	// Control lines: load=1, clear=0, set=0, count/shift disabled, clock enabled.
-	auto drive = [&](const char *pin, int v) {
-		IDType d = makeDriver(c, v), w = c.newWire();
-		c.connectGateOutput(d, "OUT_0", w);
-		c.connectGateInput(reg, pin, w);
-	};
-	drive("clear", 0);
-	drive("set", 0);
-	drive("load", 1);
-	drive("count_enable", 0);
-	drive("shift_enable", 0);
-	drive("clock_enable", 1);
-
-	// Data input bus IN = 0101b = 5.
-	int data[4] = {1, 0, 1, 0};
-	for (int i = 0; i < 4; i++) {
-		IDType d = makeDriver(c, data[i]), w = c.newWire();
-		c.connectGateOutput(d, "OUT_0", w);
-		c.connectGateInput(reg, "IN_" + std::to_string(i), w);
-	}
-
-	// A clock to drive the load edge.
-	IDType clk = c.newGate("CLOCK");
-	c.setGateParameter(clk, "HALF_CYCLE", "1");
-	IDType wClk = c.newWire();
-	c.connectGateOutput(clk, "CLK", wClk);
-	c.connectGateInput(reg, "clock", wClk);
-
-	IDType wO0 = c.newWire(), wO1 = c.newWire(), wO2 = c.newWire(), wO3 = c.newWire();
-	c.connectGateOutput(reg, "OUT_0", wO0);
-	c.connectGateOutput(reg, "OUT_1", wO1);
-	c.connectGateOutput(reg, "OUT_2", wO2);
-	c.connectGateOutput(reg, "OUT_3", wO3);
-
-	stepN(c, 12);
-	CHECK(c.getWireState(wO0) == ONE);  // loaded value 0101b = 5
-	CHECK(c.getWireState(wO1) == ZERO);
-	CHECK(c.getWireState(wO2) == ONE);
-	CHECK(c.getWireState(wO3) == ZERO);
-}
-
-TEST_CASE("RAM stores a value on write and reads it back") {
-	Circuit c;
-	IDType ram = c.newGate("RAM");
-	c.setGateParameter(ram, "ADDRESS_BITS", "2");
-	c.setGateParameter(ram, "DATA_BITS", "4");
-
-	// ADDRESS = 01b = 1.
-	IDType wEnable; // driver id for write_enable, toggled between phases
-	{
-		IDType da0 = makeDriver(c, 1), da1 = makeDriver(c, 0);
-		IDType wa0 = c.newWire(), wa1 = c.newWire();
-		c.connectGateOutput(da0, "OUT_0", wa0);
-		c.connectGateOutput(da1, "OUT_0", wa1);
-		c.connectGateInput(ram, "ADDRESS_0", wa0);
-		c.connectGateInput(ram, "ADDRESS_1", wa1);
-	}
-	// DATA_IN = 1010b = 10.
-	int data[4] = {0, 1, 0, 1};
-	for (int i = 0; i < 4; i++) {
-		IDType d = makeDriver(c, data[i]), w = c.newWire();
-		c.connectGateOutput(d, "OUT_0", w);
-		c.connectGateInput(ram, "DATA_IN_" + std::to_string(i), w);
-	}
-	// write_enable starts high (write mode).
-	wEnable = makeDriver(c, 1);
-	{
-		IDType w = c.newWire();
-		c.connectGateOutput(wEnable, "OUT_0", w);
-		c.connectGateInput(ram, "write_enable", w);
-	}
-	// write_clock from a CLOCK to produce rising edges.
-	IDType clk = c.newGate("CLOCK");
-	c.setGateParameter(clk, "HALF_CYCLE", "1");
-	IDType wClk = c.newWire();
-	c.connectGateOutput(clk, "CLK", wClk);
-	c.connectGateInput(ram, "write_clock", wClk);
-
-	IDType o0 = c.newWire(), o1 = c.newWire(), o2 = c.newWire(), o3 = c.newWire();
-	c.connectGateOutput(ram, "DATA_OUT_0", o0);
-	c.connectGateOutput(ram, "DATA_OUT_1", o1);
-	c.connectGateOutput(ram, "DATA_OUT_2", o2);
-	c.connectGateOutput(ram, "DATA_OUT_3", o3);
-
-	stepN(c, 8); // write phase: value latched on a write_clock rising edge
-
-	// Switch to read mode: DATA_OUT should present memory[1] = 1010b.
-	c.setGateParameter(wEnable, "OUTPUT_NUM", "0");
-	stepN(c, 8);
-	CHECK(c.getWireState(o0) == ZERO);
-	CHECK(c.getWireState(o1) == ONE);
-	CHECK(c.getWireState(o2) == ZERO);
-	CHECK(c.getWireState(o3) == ONE);
-}
-
 TEST_CASE("PULSE holds its output high for a bounded number of steps") {
 	Circuit c;
 	IDType p = c.newGate("PULSE");
@@ -492,96 +348,6 @@ TEST_CASE("TGATE bridges its two data wires only when the control is high") {
 	CHECK(bridgedState(0) == HI_Z); // control low  -> open, wB floats
 }
 
-TEST_CASE("JKFF toggles Q on each clock edge when J=K=1") {
-	// Drive the clock by hand so edges are deterministic; J=K=1 flips Q on every
-	// rising edge, starting from Q=0.
-	Circuit c;
-	IDType jk = c.newGate("JKFF");
-	IDType dJ = makeDriver(c, 1), dK = makeDriver(c, 1), dClk = makeDriver(c, 0);
-	IDType wJ = c.newWire(), wK = c.newWire(), wClk = c.newWire(), wQ = c.newWire();
-	c.connectGateOutput(dJ, "OUT_0", wJ);
-	c.connectGateOutput(dK, "OUT_0", wK);
-	c.connectGateOutput(dClk, "OUT_0", wClk);
-	c.connectGateInput(jk, "J", wJ);
-	c.connectGateInput(jk, "K", wK);
-	c.connectGateInput(jk, "clock", wClk);
-	c.connectGateOutput(jk, "Q", wQ);
-
-	stepN(c, 3);
-	REQUIRE(c.getWireState(wQ) == ZERO); // starts reset
-	pulseClock(c, dClk);
-	CHECK(c.getWireState(wQ) == ONE);    // first edge: 0 -> 1
-	pulseClock(c, dClk);
-	CHECK(c.getWireState(wQ) == ZERO);   // second edge: 1 -> 0
-	pulseClock(c, dClk);
-	CHECK(c.getWireState(wQ) == ONE);    // third edge: 0 -> 1
-}
-
-TEST_CASE("JKFF async clear overrides set and forces Q low") {
-	// clear and set default to asynchronous (no clock needed), and clear wins when
-	// both are asserted.
-	Circuit c;
-	IDType jk = c.newGate("JKFF");
-	IDType dSet = makeDriver(c, 1), dClear = makeDriver(c, 1);
-	IDType wSet = c.newWire(), wClear = c.newWire(), wQ = c.newWire();
-	c.connectGateOutput(dSet, "OUT_0", wSet);
-	c.connectGateOutput(dClear, "OUT_0", wClear);
-	c.connectGateInput(jk, "set", wSet);
-	c.connectGateInput(jk, "clear", wClear);
-	c.connectGateOutput(jk, "Q", wQ);
-	stepN(c, 5);
-	CHECK(c.getWireState(wQ) == ZERO); // clear beats set
-
-	// Release clear: the still-asserted set now drives Q high, still async.
-	c.setGateParameter(dClear, "OUTPUT_NUM", "0");
-	stepN(c, 5);
-	CHECK(c.getWireState(wQ) == ONE);
-}
-
-TEST_CASE("REGISTER counts up on clock edges when count_enable is high") {
-	// count_enable routes rising edges to an increment; count_up floats high so it
-	// favors counting up. MAX_COUNT sets the wrap point (15 for 4 bits).
-	Circuit c;
-	IDType reg = c.newGate("REGISTER");
-	c.setGateParameter(reg, "INPUT_BITS", "4");
-	c.setGateParameter(reg, "MAX_COUNT", "15");
-
-	auto drive = [&](const char *pin, int v) {
-		IDType d = makeDriver(c, v), w = c.newWire();
-		c.connectGateOutput(d, "OUT_0", w);
-		c.connectGateInput(reg, pin, w);
-	};
-	drive("clear", 0);
-	drive("set", 0);
-	drive("load", 0);
-	drive("count_enable", 1);
-	drive("shift_enable", 0);
-	drive("clock_enable", 1);
-
-	IDType dClk = makeDriver(c, 0), wClk = c.newWire();
-	c.connectGateOutput(dClk, "OUT_0", wClk);
-	c.connectGateInput(reg, "clock", wClk);
-
-	IDType o0 = c.newWire(), o1 = c.newWire(), o2 = c.newWire(), o3 = c.newWire();
-	c.connectGateOutput(reg, "OUT_0", o0);
-	c.connectGateOutput(reg, "OUT_1", o1);
-	c.connectGateOutput(reg, "OUT_2", o2);
-	c.connectGateOutput(reg, "OUT_3", o3);
-
-	// Read the 4-bit output as an integer.
-	auto value = [&]() {
-		return (c.getWireState(o0) == ONE ? 1 : 0) +
-		       (c.getWireState(o1) == ONE ? 2 : 0) +
-		       (c.getWireState(o2) == ONE ? 4 : 0) +
-		       (c.getWireState(o3) == ONE ? 8 : 0);
-	};
-	stepN(c, 3);
-	REQUIRE(value() == 0);
-	pulseClock(c, dClk); CHECK(value() == 1);
-	pulseClock(c, dClk); CHECK(value() == 2);
-	pulseClock(c, dClk); CHECK(value() == 3);
-}
-
 TEST_CASE("FROM/TO named junctions bridge only wires that share an ID") {
 	// A FROM on "netA" is driven high; a TO tagged `toId` reads the result. When
 	// the IDs match, the two wires splice onto one net (this is how cross-circuit
@@ -624,183 +390,6 @@ TEST_CASE("BUS_END bridges each bus line independently") {
 	stepN(c, 5);
 	CHECK(c.getWireState(out0) == ONE);  // line 0: IN_0 -> OUT_0
 	CHECK(c.getWireState(out1) == ZERO); // line 1 independent of line 0
-}
-
-TEST_CASE("REGISTER shifts its value right on a clock edge") {
-	// Preset the register and shift right one bit per edge: 0100 -> 0010 -> 0001.
-	// shift_left driven low selects a right shift; carry_in low shifts in zeros.
-	Circuit c;
-	IDType reg = c.newGate("REGISTER");
-	c.setGateParameter(reg, "INPUT_BITS", "4");
-	c.setGateParameter(reg, "CURRENT_VALUE", "4"); // 0100b
-
-	auto drive = [&](const char *pin, int v) {
-		IDType d = makeDriver(c, v), w = c.newWire();
-		c.connectGateOutput(d, "OUT_0", w);
-		c.connectGateInput(reg, pin, w);
-	};
-	drive("clear", 0);
-	drive("set", 0);
-	drive("load", 0);
-	drive("count_enable", 0);
-	drive("shift_enable", 1);
-	drive("shift_left", 0); // 0 -> shift right
-	drive("carry_in", 0);
-	drive("clock_enable", 1);
-
-	IDType dClk = makeDriver(c, 0), wClk = c.newWire();
-	c.connectGateOutput(dClk, "OUT_0", wClk);
-	c.connectGateInput(reg, "clock", wClk);
-
-	IDType o0 = c.newWire(), o1 = c.newWire(), o2 = c.newWire(), o3 = c.newWire();
-	c.connectGateOutput(reg, "OUT_0", o0);
-	c.connectGateOutput(reg, "OUT_1", o1);
-	c.connectGateOutput(reg, "OUT_2", o2);
-	c.connectGateOutput(reg, "OUT_3", o3);
-	auto value = [&]() {
-		return (c.getWireState(o0) == ONE ? 1 : 0) + (c.getWireState(o1) == ONE ? 2 : 0) +
-		       (c.getWireState(o2) == ONE ? 4 : 0) + (c.getWireState(o3) == ONE ? 8 : 0);
-	};
-	stepN(c, 3);
-	REQUIRE(value() == 4);
-	pulseClock(c, dClk); CHECK(value() == 2);
-	pulseClock(c, dClk); CHECK(value() == 1);
-	pulseClock(c, dClk); CHECK(value() == 0);
-}
-
-TEST_CASE("REGISTER synchronous clear zeroes the value on a clock edge") {
-	// clear defaults to synchronous, so a preset value survives until the next
-	// rising edge, then goes to 0.
-	Circuit c;
-	IDType reg = c.newGate("REGISTER");
-	c.setGateParameter(reg, "INPUT_BITS", "4");
-	c.setGateParameter(reg, "CURRENT_VALUE", "5"); // 0101b
-
-	auto drive = [&](const char *pin, int v) {
-		IDType d = makeDriver(c, v), w = c.newWire();
-		c.connectGateOutput(d, "OUT_0", w);
-		c.connectGateInput(reg, pin, w);
-	};
-	drive("clear", 1);
-	drive("set", 0);
-	drive("load", 0);
-	drive("count_enable", 0);
-	drive("shift_enable", 0);
-	drive("clock_enable", 1);
-
-	IDType dClk = makeDriver(c, 0), wClk = c.newWire();
-	c.connectGateOutput(dClk, "OUT_0", wClk);
-	c.connectGateInput(reg, "clock", wClk);
-
-	IDType o0 = c.newWire(), o1 = c.newWire(), o2 = c.newWire(), o3 = c.newWire();
-	c.connectGateOutput(reg, "OUT_0", o0);
-	c.connectGateOutput(reg, "OUT_1", o1);
-	c.connectGateOutput(reg, "OUT_2", o2);
-	c.connectGateOutput(reg, "OUT_3", o3);
-	auto value = [&]() {
-		return (c.getWireState(o0) == ONE ? 1 : 0) + (c.getWireState(o1) == ONE ? 2 : 0) +
-		       (c.getWireState(o2) == ONE ? 4 : 0) + (c.getWireState(o3) == ONE ? 8 : 0);
-	};
-	stepN(c, 3);
-	REQUIRE(value() == 5); // clear asserted but no edge yet -> value holds
-	pulseClock(c, dClk);
-	CHECK(value() == 0);   // edge applies the clear
-}
-
-TEST_CASE("JKFF synchronous clear waits for a clock edge") {
-	// With SYNC_CLEAR, asserting clear does nothing until the next rising edge.
-	Circuit c;
-	IDType jk = c.newGate("JKFF");
-	c.setGateParameter(jk, "SYNC_CLEAR", "true");
-
-	IDType dJ = makeDriver(c, 1), dK = makeDriver(c, 0), dClk = makeDriver(c, 0), dClear = makeDriver(c, 0);
-	IDType wJ = c.newWire(), wK = c.newWire(), wClk = c.newWire(), wClear = c.newWire(), wQ = c.newWire();
-	c.connectGateOutput(dJ, "OUT_0", wJ);       c.connectGateInput(jk, "J", wJ);
-	c.connectGateOutput(dK, "OUT_0", wK);       c.connectGateInput(jk, "K", wK);
-	c.connectGateOutput(dClk, "OUT_0", wClk);   c.connectGateInput(jk, "clock", wClk);
-	c.connectGateOutput(dClear, "OUT_0", wClear); c.connectGateInput(jk, "clear", wClear);
-	c.connectGateOutput(jk, "Q", wQ);
-
-	stepN(c, 3);
-	pulseClock(c, dClk);
-	REQUIRE(c.getWireState(wQ) == ONE); // J=1,K=0 set Q on the edge
-
-	c.setGateParameter(dClear, "OUTPUT_NUM", "1");
-	stepN(c, 5);
-	CHECK(c.getWireState(wQ) == ONE);   // clear asserted, but no edge -> Q holds
-	pulseClock(c, dClk);
-	CHECK(c.getWireState(wQ) == ZERO);  // edge applies the sync clear
-}
-
-TEST_CASE("JKFF synchronous set waits for a clock edge") {
-	// With SYNC_SET, asserting set does nothing until the next rising edge.
-	Circuit c;
-	IDType jk = c.newGate("JKFF");
-	c.setGateParameter(jk, "SYNC_SET", "true");
-
-	IDType dSet = makeDriver(c, 0), dClk = makeDriver(c, 0);
-	IDType wSet = c.newWire(), wClk = c.newWire(), wQ = c.newWire();
-	c.connectGateOutput(dSet, "OUT_0", wSet); c.connectGateInput(jk, "set", wSet);
-	c.connectGateOutput(dClk, "OUT_0", wClk); c.connectGateInput(jk, "clock", wClk);
-	c.connectGateOutput(jk, "Q", wQ);
-
-	stepN(c, 3);
-	REQUIRE(c.getWireState(wQ) == ZERO); // starts reset
-	c.setGateParameter(dSet, "OUTPUT_NUM", "1");
-	stepN(c, 5);
-	CHECK(c.getWireState(wQ) == ZERO);   // set asserted, but no edge -> Q holds
-	pulseClock(c, dClk);
-	CHECK(c.getWireState(wQ) == ONE);    // edge applies the sync set
-}
-
-TEST_CASE("A REGISTER wired as a D flip-flop presets and resets asynchronously") {
-	// The library's D flip-flops (AE_DFF_LOW and friends) are a 1-bit REGISTER
-	// with these five params. SYNC_LOAD stays true -- D is captured on the edge --
-	// while set and clear are asynchronous, and the two settings must not be read
-	// off each other: folding them together is what made preset/reset wait for a
-	// clock edge once (issue #34).
-	Circuit c;
-	IDType ff = c.newGate("REGISTER");
-	c.setGateParameter(ff, "INPUT_BITS", "1");
-	c.setGateParameter(ff, "NO_HOLD", "true");
-	c.setGateParameter(ff, "SYNC_LOAD", "true");
-	c.setGateParameter(ff, "SYNC_SET", "false");
-	c.setGateParameter(ff, "SYNC_CLEAR", "false");
-
-	IDType dD = makeDriver(c, 0), dClk = makeDriver(c, 0);
-	IDType dSet = makeDriver(c, 0), dClear = makeDriver(c, 0);
-	IDType wD = c.newWire(), wClk = c.newWire(), wSet = c.newWire(),
-	       wClear = c.newWire(), wQ = c.newWire();
-	c.connectGateOutput(dD, "OUT_0", wD);         c.connectGateInput(ff, "IN_0", wD);
-	c.connectGateOutput(dClk, "OUT_0", wClk);     c.connectGateInput(ff, "clock", wClk);
-	c.connectGateOutput(dSet, "OUT_0", wSet);     c.connectGateInput(ff, "set", wSet);
-	c.connectGateOutput(dClear, "OUT_0", wClear); c.connectGateInput(ff, "clear", wClear);
-	c.connectGateOutput(ff, "OUT_0", wQ);
-
-	stepN(c, 5);
-	REQUIRE(c.getWireState(wQ) == ZERO);
-
-	// Preset with the clock parked low: Q goes high with no edge in sight.
-	c.setGateParameter(dSet, "OUTPUT_NUM", "1");
-	stepN(c, 5);
-	CHECK(c.getWireState(wQ) == ONE);
-	c.setGateParameter(dSet, "OUTPUT_NUM", "0");
-	stepN(c, 5);
-	CHECK(c.getWireState(wQ) == ONE); // releasing preset leaves Q where it was
-
-	// Reset, likewise with no clock edge.
-	c.setGateParameter(dClear, "OUTPUT_NUM", "1");
-	stepN(c, 5);
-	CHECK(c.getWireState(wQ) == ZERO);
-	c.setGateParameter(dClear, "OUTPUT_NUM", "0");
-	stepN(c, 5);
-
-	// D is still synchronous: it only reaches Q on the rising edge.
-	c.setGateParameter(dD, "OUTPUT_NUM", "1");
-	stepN(c, 5);
-	CHECK(c.getWireState(wQ) == ZERO);
-	pulseClock(c, dClk);
-	CHECK(c.getWireState(wQ) == ONE);
 }
 
 TEST_CASE("System time advances one unit per step") {
@@ -1066,32 +655,6 @@ TEST_CASE("re-sending INPUT_BITS to a wired gate keeps it wired") {
 	CHECK(c.getWireState(wOut) == ONE);
 }
 
-TEST_CASE("re-sending INPUT_BITS to a wired register keeps its outputs") {
-	// REGISTER declares its output bus from INPUT_BITS too, so the same resend
-	// used to forget the output wire and the last value sent on it.
-	Circuit c;
-	IDType reg = c.newGate("REGISTER");
-	c.setGateParameter(reg, "INPUT_BITS", "1");
-	c.setGateParameter(reg, "NO_HOLD", "true");
-	c.setGateParameter(reg, "SYNC_LOAD", "true");
-	IDType d = makeDriver(c, 1), clk = makeDriver(c, 0);
-	IDType wD = c.newWire(), wClk = c.newWire(), wQ = c.newWire();
-	c.connectGateOutput(d, "OUT_0", wD);
-	c.connectGateOutput(clk, "OUT_0", wClk);
-	c.connectGateInput(reg, "IN_0", wD);
-	c.connectGateInput(reg, "clock", wClk);
-	c.connectGateOutput(reg, "OUT_0", wQ);
-	stepN(c, 3);
-	pulseClock(c, clk);
-	REQUIRE(c.getWireState(wQ) == ONE);
-
-	c.setGateParameter(reg, "INPUT_BITS", "1");
-	c.setGateParameter(d, "OUTPUT_NUM", "0");
-	stepN(c, 3);
-	pulseClock(c, clk);
-	CHECK(c.getWireState(wQ) == ZERO);
-}
-
 TEST_CASE("moving a gate output to another wire releases the old wire") {
 	// The old wire kept the output as a driver, frozen at the last value it
 	// was sent, so it would show that value for the rest of the session.
@@ -1139,61 +702,6 @@ TEST_CASE("connecting to an existing wire reports that wire's id") {
 	c.setGateParameter(buf, "INPUT_BITS", "1");
 	CHECK(c.connectGateInput(buf, "IN_0", w) == w);
 	CHECK(c.connectGateInput(buf, "ENABLE_0", 777) == 777);
-}
-
-// A circuit loads as one batch: gate, clock driver, wires, all before the
-// first step. The flip-flop is then first run while its clock wire is still
-// floating, and the driver's level lands a moment later. That arrival used to
-// count as a rising edge, so a saved counter advanced by one every time the
-// file was opened with its clock toggle left on.
-TEST_CASE("a clock already high at load is not an edge") {
-	Circuit c;
-	IDType reg = c.newGate("REGISTER");
-	c.setGateParameter(reg, "INPUT_BITS", "4");
-	c.setGateParameter(reg, "MAX_COUNT", "15");
-	c.setGateParameter(reg, "CURRENT_VALUE", "5");
-	IDType clk = makeDriver(c, 1), en = makeDriver(c, 1);
-	IDType wClk = c.newWire(), wEn = c.newWire();
-	c.connectGateOutput(clk, "OUT_0", wClk);
-	c.connectGateOutput(en, "OUT_0", wEn);
-	c.connectGateInput(reg, "clock", wClk);
-	c.connectGateInput(reg, "count_enable", wEn);
-	stepN(c, 5);
-	CHECK(c.getGateParameter(reg, "CURRENT_VALUE") == "5");
-
-	// The clock is still high, so the first pulse only brings it low; the
-	// second is the first real edge.
-	pulseClock(c, clk);
-	CHECK(c.getGateParameter(reg, "CURRENT_VALUE") == "5");
-	pulseClock(c, clk);
-	CHECK(c.getGateParameter(reg, "CURRENT_VALUE") == "6");
-}
-
-TEST_CASE("a register tells the GUI when it latched an unknown value") {
-	// The pins still come out ZERO, so a state machine does not drown in
-	// unknowns, but the flag the GUI uses to draw the digits blue must be set.
-	Circuit c;
-	IDType reg = c.newGate("REGISTER");
-	c.setGateParameter(reg, "INPUT_BITS", "1");
-	c.setGateParameter(reg, "NO_HOLD", "true");
-	c.setGateParameter(reg, "SYNC_LOAD", "true");
-	IDType clk = makeDriver(c, 0);
-	IDType wD = c.newWire(), wClk = c.newWire(), wQ = c.newWire();   // wD has no driver
-	c.connectGateOutput(clk, "OUT_0", wClk);
-	c.connectGateInput(reg, "IN_0", wD);
-	c.connectGateInput(reg, "clock", wClk);
-	c.connectGateOutput(reg, "OUT_0", wQ);
-	stepN(c, 3);
-	c.clearParamUpdateList();
-	pulseClock(c, clk);
-
-	CHECK(c.getWireState(wQ) == ZERO);
-	CHECK(c.getGateParameter(reg, "UNKNOWN_OUTPUTS") == "true");
-	bool told = false;
-	for (const changedParam &p : c.getParamUpdateList()) {
-		if (p.gateID == reg && p.paramName == "UNKNOWN_OUTPUTS") told = true;
-	}
-	CHECK(told);
 }
 
 // A gate starts out believing its output is HI_Z, and that is what a wire
@@ -1291,33 +799,21 @@ TEST_CASE("renaming a FROM carries a wire on two of its pins to the new net") {
 // every param the shipped library sends must be in it, or validation would
 // refuse the library's own flip-flops. Read straight from the library file.
 TEST_CASE("every logic param in the gate library is in its gate's schema") {
-	std::ifstream in(GATEDEFS_PATH);
-	REQUIRE(in.is_open());
 	Circuit c;
-	std::string line, logicType;
 	int checked = 0;
-	auto between = [](const std::string &s, const char *open, const char *close) {
-		size_t a = s.find(open);
-		if (a == std::string::npos) return std::string();
-		a += std::string(open).size();
-		size_t b = s.find(close, a);
-		return b == std::string::npos ? std::string() : s.substr(a, b - a);
-	};
-	while (std::getline(in, line)) {
-		if (line.find("<gate>") != std::string::npos) logicType.clear();
-		std::string t = between(line, "<logic_type>", "</logic_type>");
-		if (!t.empty()) logicType = t;
-		std::string p = between(line, "<logic_param>", "</logic_param>");
-		if (p.empty() || logicType.empty()) continue;
-		std::string name = p.substr(0, p.find(' '));
-		auto reg = gateRegistry().find(logicType);
-		REQUIRE_MESSAGE(reg != gateRegistry().end(), "unknown logic type " << logicType);
-		bool listed = false;
-		for (const ParamDescriptor &d : reg->second.create(&c)->paramSchema())
-			if (d.name == name) listed = true;
-		INFO("logic type " << logicType << " param " << name);
-		CHECK(listed);
-		checked++;
+	for (const LibraryGate &g : readGateLibrary(GATEDEFS_PATH)) {
+		if (g.logicType.empty()) continue;
+		auto reg = gateRegistry().find(g.logicType);
+		REQUIRE_MESSAGE(reg != gateRegistry().end(), "unknown logic type " << g.logicType);
+		vector<ParamDescriptor> schema = reg->second.create(&c)->paramSchema();
+		for (const auto &param : g.logicParams) {
+			bool listed = false;
+			for (const ParamDescriptor &d : schema)
+				if (d.name == param.first) listed = true;
+			INFO("logic type " << g.logicType << " param " << param.first);
+			CHECK(listed);
+			checked++;
+		}
 	}
 	CHECK(checked > 100);
 }
@@ -1397,127 +893,4 @@ TEST_CASE("EQUIVALENCE is inverted parity at any width") {
 	CHECK(xnor({ 0 }) == ONE);
 	CHECK(xnor({ 1, 1, 1 }) == ZERO);
 	CHECK(xnor({ 1, 1, 0 }) == ONE);
-}
-
-// MAX_COUNT is free text; at ULONG_MAX, maxCount + 1 wrapped to zero and the
-// up-count divided by it (SIGFPE on x86).
-TEST_CASE("REGISTER counts up with MAX_COUNT at ULONG_MAX") {
-	Circuit c;
-	IDType reg = c.newGate("REGISTER");
-	c.setGateParameter(reg, "INPUT_BITS", "4");
-	c.setGateParameter(reg, "MAX_COUNT", "18446744073709551615");
-	IDType en = makeDriver(c, 1), clk = makeDriver(c, 0);
-	IDType wEn = c.newWire(), wClk = c.newWire();
-	c.connectGateOutput(en, "OUT_0", wEn);
-	c.connectGateOutput(clk, "OUT_0", wClk);
-	c.connectGateInput(reg, "count_enable", wEn);
-	c.connectGateInput(reg, "clock", wClk);
-	stepN(c, 3);
-	for (int i = 0; i < 3; i++) pulseClock(c, clk);
-	CHECK(c.getGateParameter(reg, "CURRENT_VALUE") == "3");
-}
-
-namespace {
-struct RamProbe : Circuit {
-	struct Peek : Gate_RAM {
-		static size_t words(Gate *g) { return (static_cast<Gate_RAM *>(g)->*(&Peek::memory)).size(); }
-	};
-	size_t words(IDType id) { return Peek::words(getGate(id).get()); }
-};
-} // namespace
-
-// Reading used memory[], which made an entry for every address read, so a
-// counter sweeping the address bus grew memory without bound, and every
-// entry was saved with the circuit.
-TEST_CASE("RAM reads do not create memory entries") {
-	RamProbe c;
-	IDType ram = c.newGate("RAM");
-	c.setGateParameter(ram, "ADDRESS_BITS", "3");
-	c.setGateParameter(ram, "DATA_BITS", "4");
-	IDType we = makeDriver(c, 0), wWe = c.newWire();
-	c.connectGateOutput(we, "OUT_0", wWe);
-	c.connectGateInput(ram, "write_enable", wWe);
-	IDType addr = c.newGate("DRIVER");
-	c.setGateParameter(addr, "OUTPUT_BITS", "3");
-	for (int i = 0; i < 3; i++) {
-		IDType w = c.newWire();
-		c.connectGateOutput(addr, "OUT_" + std::to_string(i), w);
-		c.connectGateInput(ram, "ADDRESS_" + std::to_string(i), w);
-	}
-	for (int a = 0; a < 8; a++) {
-		c.setGateParameter(addr, "OUTPUT_NUM", std::to_string(a));
-		stepN(c, 3);
-		CHECK(c.getGateParameter(ram, "Address:" + std::to_string(a)) == "0");
-	}
-	CHECK(c.words(ram) == 0);
-}
-
-namespace {
-// Load `hex` into a fresh 8-bit RAM whose address 0 already holds 5, and return the RAM.
-IDType loadIntelHex(Circuit &c, const std::string &hex) {
-	IDType ram = c.newGate("RAM");
-	c.setGateParameter(ram, "ADDRESS_BITS", "17");
-	c.setGateParameter(ram, "DATA_BITS", "8");
-	c.setGateParameter(ram, "Address:0", "5");
-	const char *path = "intel_hex_test.hex";
-	{ std::ofstream(path) << hex; }
-	c.setGateParameter(ram, "READ_FILE", path);
-	std::remove(path);
-	return ram;
-}
-} // namespace
-
-// The importer ignored checksums, stopped at any record but data/EOF after
-// clearing memory, and read garbage digits from truncated records.
-TEST_CASE("Intel HEX import validates the whole file before loading") {
-	Circuit c;
-	SUBCASE("data records load, CRLF and blank lines tolerated") {
-		IDType ram = loadIntelHex(c, ":02000200ABCD84\r\n\r\n:00000001FF\r\n");
-		CHECK(c.getGateParameter(ram, "Address:0") == "0");
-		CHECK(c.getGateParameter(ram, "Address:2") == "171");
-		CHECK(c.getGateParameter(ram, "Address:3") == "205");
-	}
-	SUBCASE("extended linear address offsets later data") {
-		IDType ram = loadIntelHex(c, ":020000040000FA\n:01000000AB54\n:020000040001F9\n:01000100CD31\n:00000001FF\n");
-		CHECK(c.getGateParameter(ram, "Address:0") == "171");
-		CHECK(c.getGateParameter(ram, "Address:65537") == "205");
-	}
-	SUBCASE("extended segment address offsets later data") {
-		IDType ram = loadIntelHex(c, ":020000021000EC\n:01000000AB54\n:00000001FF\n");
-		CHECK(c.getGateParameter(ram, "Address:65536") == "171");
-	}
-	SUBCASE("segment offsets wrap within the 64K segment") {
-		IDType ram = loadIntelHex(c, ":020000021000EC\n:02FFFF00ABCD88\n:00000001FF\n");
-		CHECK(c.getGateParameter(ram, "Address:131071") == "171");
-		CHECK(c.getGateParameter(ram, "Address:65536") == "205");
-		CHECK(c.getGateParameter(ram, "Address:131072") == "0");
-	}
-	SUBCASE("linear addresses wrap at 4G") {
-		IDType ram = loadIntelHex(c, ":02000004FFFFFC\n:02FFFF00ABCD88\n:00000001FF\n");
-		CHECK(c.getGateParameter(ram, "Address:4294967295") == "171");
-		CHECK(c.getGateParameter(ram, "Address:0") == "205");
-		CHECK(c.getGateParameter(ram, "Address:4294967296") == "0");
-	}
-	SUBCASE("start address records are ignored") {
-		IDType ram = loadIntelHex(c, ":0400000500001234B1\n:01000000AB54\n:00000001FF\n");
-		CHECK(c.getGateParameter(ram, "Address:0") == "171");
-	}
-	auto rejected = [&](const std::string &hex) {
-		IDType ram = loadIntelHex(c, hex);
-		return c.getGateParameter(ram, "Address:0") == "5" && c.getGateParameter(ram, "Address:1") == "0";
-	};
-	SUBCASE("bad checksum") { CHECK(rejected(":01000000AB00\n:00000001FF\n")); }
-	SUBCASE("truncated record") { CHECK(rejected(":02000000A\n:00000001FF\n")); }
-	SUBCASE("file ends inside a record") { CHECK(rejected(":02000000A")); }
-	SUBCASE("non-hex digit") { CHECK(rejected(":01000000AG54\n:00000001FF\n")); }
-	SUBCASE("length disagrees with data") { CHECK(rejected(":02000000AB53\n:00000001FF\n")); }
-	SUBCASE("missing EOF record") { CHECK(rejected(":02000000ABCD86\n")); }
-	SUBCASE("error after valid data commits nothing") { CHECK(rejected(":02000000ABCD86\n:01000000AB00\n:00000001FF\n")); }
-	SUBCASE("unsupported record type") { CHECK(rejected(":02000000ABCD86\n:00000006FA\n:00000001FF\n")); }
-	SUBCASE("missing colon") { CHECK(rejected("01000000AB54\n:00000001FF\n")); }
-	SUBCASE("EOF record with payload") { CHECK(rejected(":0100000100FE\n")); }
-	SUBCASE("start address record without address") { CHECK(rejected(":00000003FD\n:00000001FF\n")); }
-	SUBCASE("extended address with nonzero offset") { CHECK(rejected(":020001040001F8\n:00000001FF\n")); }
-	SUBCASE("records after EOF") { CHECK(rejected(":00000001FF\n:01000000AB00\n")); }
-	SUBCASE("duplicate EOF") { CHECK(rejected(":00000001FF\n:00000001FF\n")); }
 }

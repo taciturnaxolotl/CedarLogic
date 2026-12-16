@@ -10,6 +10,16 @@ using namespace std;
 #include "logic_gate.h"
 #include "logic_circuit.h"
 
+namespace {
+
+bool parseBool( const string &value ) {
+	string word;
+	istringstream( value ) >> word;
+	return word == "true";
+}
+
+} // namespace
+
 // ******************************** Register GATE ***********************************
 
 Gate_REGISTER::Gate_REGISTER() : Gate_PASS() {
@@ -105,8 +115,8 @@ void Gate_REGISTER::gateProcess( void ) {
 			// HI_Z, CONFLICT, and UNKNOWN to favor counting upwards.
 			if( getInputState("count_up") == ZERO ) {
 				// Decrement the counter:
-				if( (currentValue == 0) || (currentValue > maxCount) ) {
-					currentValue = maxCount;
+				if( (currentValue == 0) || (currentValue > countLimit()) ) {
+					currentValue = countLimit();
 				} else {
 					// (currentValue > 0)
 					currentValue--;
@@ -114,8 +124,7 @@ void Gate_REGISTER::gateProcess( void ) {
 				outBus = ulong_to_bus( currentValue, inBits );
 			} else {
 				// Increment the counter:
-				// maxCount + 1 wraps to 0 at ULONG_MAX, where plain overflow is the right wrap.
-				currentValue = (maxCount == ULONG_MAX) ? currentValue + 1 : (currentValue + 1) % (maxCount + 1);
+				currentValue = (currentValue >= countLimit()) ? 0 : currentValue + 1;
 				outBus = ulong_to_bus( currentValue, inBits );
 			}
 		}
@@ -124,7 +133,7 @@ void Gate_REGISTER::gateProcess( void ) {
 		if( getInputState("count_up") == ZERO ) {
 			if( currentValue == 0 ) carryOut = ONE; // Carry out on ZERO count when downcounting.
 		} else {
-			if( currentValue == maxCount ) carryOut = ONE; // Carry out on MAX count when upcounting.
+			if( currentValue == countLimit() ) carryOut = ONE; // Carry out on MAX count when upcounting.
 		}
 
 	} else if( getInputState("shift_enable") == ONE ) {
@@ -220,44 +229,27 @@ void Gate_REGISTER::gateProcess( void ) {
 // Set the parameters:
 bool Gate_REGISTER::setParameter( string paramName, string value ) {
 	istringstream iss(value);
-	if( paramName == "CURRENT_VALUE" ) {
+	if( paramName == "UNKNOWN_OUTPUTS" ) {
+		// A status flag reported to the GUI; it drives nothing.
+		unknownOutputs = parseBool( value );
+		return false;
+	} else if( paramName == "CURRENT_VALUE" ) {
 		iss >> currentValue;
-		return true;
-	} else if( paramName == "UNKNOWN_OUTPUTS" ) {
-		string setVal;
-		iss >> setVal;
-
-		unknownOutputs = (setVal == "true");
 	} else if( paramName == "MAX_COUNT" ) {
 		iss >> maxCount;
 	} else if( paramName == "SYNC_SET" ) {
-		string setVal;
-		iss >> setVal;
-
-		syncSet = (setVal == "true");
-		return false;
+		syncSet = parseBool( value );
 	} else if( paramName == "SYNC_CLEAR" ) {
-		string setVal;
-		iss >> setVal;
-
-		syncClear = (setVal == "true");
-		return false;
+		syncClear = parseBool( value );
 	} else if( paramName == "SYNC_LOAD" ) {
-		string setVal;
-		iss >> setVal;
-
-		syncLoad = (setVal == "true");
-		return false;
+		syncLoad = parseBool( value );
 	} else if( paramName == "NO_HOLD" ) {
-		string setVal;
-		iss >> setVal;
-
-		disableHold = (setVal == "true");
-		return false;
+		disableHold = parseBool( value );
 	} else {
 		return Gate_PASS::setParameter( paramName, value );
 	}
-	return false;
+	// Each of these can change the outputs or carry without any input changing.
+	return true;
 }
 
 
@@ -299,6 +291,12 @@ string Gate_REGISTER::getParameter( string paramName ) {
 	} else {
 		return Gate_PASS::getParameter( paramName );
 	}
+}
+
+// MAX_COUNT can exceed what the register is wide enough to hold.
+unsigned long Gate_REGISTER::countLimit() const {
+	unsigned long widthMax = ( inBits >= sizeof( unsigned long ) * CHAR_BIT ) ? ULONG_MAX : ( 1UL << inBits ) - 1;
+	return min( maxCount, widthMax );
 }
 
 bool Gate_REGISTER::hasClockEdge(bool syncSignal) {
@@ -366,23 +364,15 @@ void Gate_JKFF::gateProcess( void ) {
 
 // Set the parameters:
 bool Gate_JKFF::setParameter( string paramName, string value ) {
-	istringstream iss(value);
 	if( paramName == "SYNC_SET" ) {
-		string setVal;
-		iss >> setVal;
-
-		syncSet = (setVal == "true");
-		return false;
+		syncSet = parseBool( value );
 	} else if( paramName == "SYNC_CLEAR" ) {
-		string setVal;
-		iss >> setVal;
-
-		syncClear = (setVal == "true");
-		return false;
+		syncClear = parseBool( value );
 	} else {
 		return Gate::setParameter( paramName, value );
 	}
-	return false;
+	// An asserted set or clear switching to asynchronous acts at once.
+	return true;
 }
 
 

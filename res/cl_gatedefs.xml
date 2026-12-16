@@ -3739,7 +3739,7 @@
 				<type>INT</type>
 				<label>Maximum Count Value</label>
 				<varname>LOGIC MAX_COUNT</varname>
-				<range>1,65536</range>
+				<range>1,65535</range>
 			</param>
 			<param>
 				<type>BOOL</type>

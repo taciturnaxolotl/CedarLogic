@@ -417,6 +417,7 @@ protected:
 	// The maximum count of this counter (maximum value).
 	// (BCD is 9, 4-bit binary is 15.)
 	unsigned long maxCount;
+	unsigned long countLimit() const;
 
 	unsigned long currentValue;
 
