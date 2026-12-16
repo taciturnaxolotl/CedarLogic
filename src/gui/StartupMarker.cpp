@@ -6,37 +6,27 @@
 
 #include "StartupMarker.h"
 
-#include <cstdio>
-#include <string>
+#include "wx/ffile.h"
+#include "wx/filefn.h"
+#include "wx/filename.h"
+#include "wx/log.h"
 
 namespace cl {
 
-#ifdef _WIN32
-static const char kPathSeparator = '\\';
-#else
-static const char kPathSeparator = '/';
-#endif
-
-StartupMarker::StartupMarker(const std::string &dir) : path(dir) {
-    if (!path.empty() && path[path.size() - 1] != '/' &&
-        path[path.size() - 1] != '\\')
-        path += kPathSeparator;
-    path += "CedarLogic_startup.marker";
-}
+StartupMarker::StartupMarker(const std::string &dir)
+    : path(wxFileName(wxString::FromUTF8(dir), "CedarLogic_startup.marker").GetFullPath()) {}
 
 bool StartupMarker::lastStartFailed() const {
-    FILE *f = fopen(path.c_str(), "rb");
-    if (!f) return false;
-    fclose(f);
-    return true;
+    return wxFileExists(path);
 }
 
 void StartupMarker::arm() const {
-    if (FILE *f = fopen(path.c_str(), "wb")) fclose(f);
+    wxLogNull quiet;  // an unwritable folder costs the marker, not a startup error dialog
+    wxFFile(path, "wb");
 }
 
 void StartupMarker::disarm() const {
-    remove(path.c_str());
+    wxRemoveFile(path);
 }
 
 }  // namespace cl

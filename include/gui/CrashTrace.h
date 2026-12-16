@@ -18,6 +18,8 @@ namespace crash {
 // Called once at startup, on the main thread.
 void installCrashHandler();
 
+// Paths here are UTF-8, so a user name outside the ANSI code page survives them.
+
 // Where installCrashHandler() decided the trace goes. Empty until then.
 const std::string &logPath();
 

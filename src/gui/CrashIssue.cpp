@@ -7,7 +7,6 @@
 #include "CrashIssue.h"
 
 #include <cctype>
-#include <cstdio>
 
 namespace cl {
 namespace crash {
@@ -16,17 +15,6 @@ namespace crash {
 // clipboard, which the issue template tells the reporter to paste.
 static const size_t kUrlTitleBudget = 200;
 static const size_t kUrlBodyBudget = 6000;
-
-std::string readFile(const std::string &path) {
-    std::string out;
-    FILE *f = fopen(path.c_str(), "rb");
-    if (!f) return out;
-    char buf[4096];
-    size_t got;
-    while ((got = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, got);
-    fclose(f);
-    return out;
-}
 
 // Percent-encode everything outside the RFC 3986 unreserved set so a trace can
 // ride safely in a GitHub issue URL's query string.

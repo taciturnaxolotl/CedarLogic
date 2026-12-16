@@ -13,8 +13,6 @@
 namespace cl {
 namespace crash {
 
-std::string readFile(const std::string &path);
-
 // Percent-encode everything outside the RFC 3986 unreserved set so a trace can
 // ride safely in a GitHub issue URL's query string.
 std::string urlEncode(const std::string &s);

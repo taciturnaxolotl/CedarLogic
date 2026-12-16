@@ -14,13 +14,15 @@
 #include "wx/button.h"
 #include "wx/clipbrd.h"
 #include "wx/dataobj.h"
+#include "wx/ffile.h"
+#include "wx/filefn.h"
 #include "wx/font.h"
+#include "wx/log.h"
 #include "wx/sizer.h"
 #include "wx/stattext.h"
 #include "wx/textctrl.h"
 #include "wx/utils.h"
 
-#include <cstdio>
 #include <thread>
 
 namespace cl {
@@ -185,13 +187,22 @@ void CrashReportDialog::onFeedPoll(wxTimerEvent &) {
 }
 
 bool showPendingCrashReport(wxWindow *parent, bool duringStartup) {
-    const std::string &logPath = cl::crash::logPath();
-    std::string trace = readFile(logPath);
+    const wxString logPath = wxString::FromUTF8(cl::crash::logPath());
+    if (!wxFileExists(logPath)) return false;
+    std::string trace;
+    wxLogNull quiet;   // an unreadable trace is skipped, not an error box at startup
+    wxFFile file(logPath, "rb");
+    const wxFileOffset len = file.IsOpened() ? file.Length() : 0;
+    if (len > 0) {
+        trace.resize((size_t)len);
+        trace.resize(file.Read(&trace[0], trace.size()));
+    }
+    file.Close();
     if (trace.empty()) return false;
 
     CrashReportDialog dlg(parent, duringStartup, trace);
     const bool choseUpdate = dlg.ShowModal() == kUpdate;
-    remove(logPath.c_str()); // only prompt once per crash
+    wxRemoveFile(logPath); // only prompt once per crash
     return choseUpdate;
 }
 

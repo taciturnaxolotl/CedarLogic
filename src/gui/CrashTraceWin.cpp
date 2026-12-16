@@ -23,10 +23,10 @@ namespace crash {
 
 namespace {
 
-std::string g_crashLogPath;
+std::wstring g_crashLogPath;
 std::string g_crashHeader;
 // The install folder: dbghelp's default path never includes it, so the .pdb beside the exe went unread.
-std::string g_symbolSearchPath;
+std::wstring g_symbolSearchPath;
 // Usually crashpad's. A process has one filter, so we hand every crash on to it.
 LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter;
 
@@ -65,12 +65,18 @@ const char *shortSourcePath(const char *full, char *buf, size_t bufLen) {
     return buf;
 }
 
+// UTF-8 into a caller's buffer, for dbghelp's wide names in a narrow trace.
+const char *narrowUtf8(const wchar_t *wide, char *buf, int bufLen) {
+    if (WideCharToMultiByte(CP_UTF8, 0, wide, -1, buf, bufLen, NULL, NULL) == 0) buf[0] = '\0';
+    return buf;
+}
+
 // File name only: the full path can carry the user's name into a public issue.
-const char *moduleFileName(DWORD64 base, char *buf, DWORD len) {
-    buf[0] = '\0';
-    GetModuleFileNameA((HMODULE)base, buf, len);
-    const char *slash = strrchr(buf, '\\');
-    return slash ? slash + 1 : buf;
+const char *moduleFileName(DWORD64 base, char *buf, int bufLen) {
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW((HMODULE)base, path, MAX_PATH);
+    const wchar_t *slash = wcsrchr(path, L'\\');
+    return narrowUtf8(slash ? slash + 1 : path, buf, bufLen);
 }
 
 // Pass the exception to the filter we displaced, with the original record, so
@@ -89,9 +95,9 @@ void writeSymbolizedTrace(EXCEPTION_POINTERS *ep, HANDLE thread) {
     // NO_PROMPTS: dbghelp otherwise opens its own dialogs from a dead process.
     SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_DEFERRED_LOADS | SYMOPT_UNDNAME |
                   SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_NO_PROMPTS);
-    SymInitialize(proc, g_symbolSearchPath.empty() ? NULL
-                                                   : g_symbolSearchPath.c_str(),
-                  TRUE);
+    SymInitializeW(proc, g_symbolSearchPath.empty() ? NULL
+                                                    : g_symbolSearchPath.c_str(),
+                   TRUE);
 
     appendf("%s", g_crashHeader.c_str());
     appendf("Unhandled exception 0x%08lX at %p\n",
@@ -111,9 +117,9 @@ void writeSymbolizedTrace(EXCEPTION_POINTERS *ep, HANDLE thread) {
     // can be mapped back to a source line with the .pdb offline.
     DWORD64 faultBase = SymGetModuleBase64(proc, (DWORD64)ep->ExceptionRecord->ExceptionAddress);
     if (faultBase) {
-        char mod[MAX_PATH];
+        char mod[MAX_PATH * 3];
         appendf("  fault at %s +0x%llx (base 0x%llx)\n",
-                moduleFileName(faultBase, mod, MAX_PATH),
+                moduleFileName(faultBase, mod, sizeof(mod)),
                 (unsigned long long)((DWORD64)ep->ExceptionRecord->ExceptionAddress - faultBase),
                 (unsigned long long)faultBase);
     }
@@ -146,28 +152,32 @@ void writeSymbolizedTrace(EXCEPTION_POINTERS *ep, HANDLE thread) {
         if (frame.AddrPC.Offset == 0) break;
         DWORD64 addr = frame.AddrPC.Offset;
 
-        char symBuf[sizeof(SYMBOL_INFO) + 512] = {};
-        SYMBOL_INFO *sym = (SYMBOL_INFO *)symBuf;
-        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        char symBuf[sizeof(SYMBOL_INFOW) + 512 * sizeof(wchar_t)] = {};
+        SYMBOL_INFOW *sym = (SYMBOL_INFOW *)symBuf;
+        sym->SizeOfStruct = sizeof(SYMBOL_INFOW);
         sym->MaxNameLen = 511;
         DWORD64 disp = 0;
-        if (SymFromAddr(proc, addr, &disp, sym)) {
+        if (SymFromAddrW(proc, addr, &disp, sym)) {
             resolved++;
-            IMAGEHLP_LINE64 line = {};
+            char name[1024];
+            narrowUtf8(sym->Name, name, sizeof(name));
+            IMAGEHLP_LINEW64 line = {};
             line.SizeOfStruct = sizeof(line);
             DWORD lineDisp = 0;
-            if (SymGetLineFromAddr64(proc, addr, &lineDisp, &line)) {
-                char rel[MAX_PATH];
-                appendf("  %-42s %s:%lu\n", sym->Name,
-                        shortSourcePath(line.FileName, rel, sizeof(rel)), line.LineNumber);
+            if (SymGetLineFromAddrW64(proc, addr, &lineDisp, &line)) {
+                char file[MAX_PATH * 3], rel[MAX_PATH * 3];
+                appendf("  %-42s %s:%lu\n", name,
+                        shortSourcePath(narrowUtf8(line.FileName, file, sizeof(file)),
+                                        rel, sizeof(rel)),
+                        line.LineNumber);
             } else {
-                appendf("  %s +0x%llx\n", sym->Name, (unsigned long long)disp);
+                appendf("  %s +0x%llx\n", name, (unsigned long long)disp);
             }
         } else {
             DWORD64 base = SymGetModuleBase64(proc, addr);
             if (base) {
-                char mod[MAX_PATH];
-                appendf("  %s +0x%llx\n", moduleFileName(base, mod, MAX_PATH),
+                char mod[MAX_PATH * 3];
+                appendf("  %s +0x%llx\n", moduleFileName(base, mod, sizeof(mod)),
                         (unsigned long long)(addr - base));
             } else {
                 appendf("  0x%llx\n", (unsigned long long)addr);
@@ -195,7 +205,7 @@ void writeSymbolizedTrace(EXCEPTION_POINTERS *ep, HANDLE thread) {
                                            : "the folder CedarLogic.exe runs from");
     }
 
-    HANDLE h = CreateFileA(g_crashLogPath.c_str(), GENERIC_WRITE, 0, NULL,
+    HANDLE h = CreateFileW(g_crashLogPath.c_str(), GENERIC_WRITE, 0, NULL,
                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return;
     DWORD wrote = 0;
@@ -226,25 +236,33 @@ LONG WINAPI writeCrashTrace(EXCEPTION_POINTERS *ep) {
         DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
                         &g_crashThread, 0, FALSE, DUPLICATE_SAME_ACCESS);
         SetEvent(g_crashed);
-        // The standby thread is gone if this crash came during ExitProcess.
+        // The standby thread is gone if this crash came during ExitProcess's DLL detach.
         const HANDLE done[] = {g_traceWritten, g_standby};
         WaitForMultipleObjects(2, done, FALSE, kTraceTimeoutMs);
     }
     return chainToPreviousFilter(ep);
 }
 
-std::string exeDirectory() {
-    char path[MAX_PATH] = {};
-    const DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
-    std::string dir(path, n);
-    const size_t slash = dir.find_last_of("\\/");
-    return slash == std::string::npos ? std::string() : dir.substr(0, slash);
+std::wstring exeDirectory() {
+    wchar_t path[MAX_PATH] = {};
+    const DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
+    std::wstring dir(path, n);
+    const size_t slash = dir.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? std::wstring() : dir.substr(0, slash);
+}
+
+// For CreateFileW: the narrow file calls read paths in the ANSI code page.
+std::wstring widenUtf8(const std::string &utf8) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), NULL, 0);
+    std::wstring wide(n > 0 ? n : 0, L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), &wide[0], n);
+    return wide;
 }
 
 }  // namespace
 
 void installPlatformHandler(const std::string &logPath, const std::string &header) {
-    g_crashLogPath = logPath;
+    g_crashLogPath = widenUtf8(logPath);
     g_crashHeader = header;
     g_symbolSearchPath = exeDirectory();
     g_crashed = CreateEventW(NULL, TRUE, FALSE, NULL);

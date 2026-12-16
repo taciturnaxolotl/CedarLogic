@@ -13,11 +13,13 @@
 
 #include <string>
 
+#include "wx/string.h"
+
 namespace cl {
 
 class StartupMarker {
 public:
-    explicit StartupMarker(const std::string &dir);
+    explicit StartupMarker(const std::string &dir);  // UTF-8, as stateDir() returns it
 
     // The previous launch armed the marker and died before disarming it.
     bool lastStartFailed() const;
@@ -26,7 +28,7 @@ public:
     void disarm() const;
 
 private:
-    std::string path;
+    wxString path;
 };
 
 }  // namespace cl

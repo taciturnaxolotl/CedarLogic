@@ -30,7 +30,7 @@ std::string stateDir() {
     static const std::string dir = [] {
         wxFileName fn(wxStandardPaths::Get().GetUserLocalDataDir(), "");
         fn.Mkdir(wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
-        return fn.GetPath().ToStdString();
+        return fn.GetPath().utf8_string();
     }();
     return dir;
 }
@@ -38,11 +38,11 @@ std::string stateDir() {
 // Runs after the crash reporter starts: the last to take the crash hook gets it,
 // and only this handler passes the crash on.
 void installCrashHandler() {
-    wxFileName fn(stateDir(), "CedarLogic_crashtrace.log");
-    g_crashLogPath = fn.GetFullPath().ToStdString();
+    wxFileName fn(wxString::FromUTF8(stateDir()), "CedarLogic_crashtrace.log");
+    g_crashLogPath = fn.GetFullPath().utf8_string();
     const std::string header = "CedarLogic " + VERSION_NUMBER() + " (" +
                                std::to_string((int)(sizeof(void *) * 8)) + "-bit) on " +
-                               wxGetOsDescription().ToStdString() + "\n\n";
+                               wxGetOsDescription().utf8_string() + "\n\n";
     installPlatformHandler(g_crashLogPath, header);
 }
 

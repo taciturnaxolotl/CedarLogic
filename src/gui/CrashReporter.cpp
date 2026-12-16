@@ -47,7 +47,7 @@ wxFileName handlerPath() {
 // that is read-only for a normal user on Windows, and the library treats this
 // as its own and will delete things inside it.
 wxFileName databasePath() {
-    wxFileName db(stateDir(), "");
+    wxFileName db(wxString::FromUTF8(stateDir()), "");
     db.AppendDir("crashdb");
     return db;
 }
