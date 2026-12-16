@@ -232,6 +232,7 @@ Gate_T::Gate_T( Circuit *newCircuit ) : Gate() {
 
 	// The Junction starts out disconnected:
 	juncLastState = false;
+	juncLastTime = 0;
 	myCircuit->setJunctionState( junctionID, juncLastState );
 
 	// Declare the gate inputs and output:
@@ -271,7 +272,9 @@ void Gate_T::gateProcess( void ) {
 		TimeType delay = defaultDelay;
 
 		// The event variables for the event to be thrown:
-		TimeType eTime = getSimTime() + delay;
+		// Never ahead of the junction's pending change (after a delay cut), as in Gate::setOutputState.
+		TimeType eTime = max( getSimTime() + delay, juncLastTime );
+		juncLastTime = eTime;
 		myCircuit->createJunctionEvent( eTime, junctionID, juncNewState );
 	}
 }

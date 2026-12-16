@@ -782,6 +782,7 @@ private:
 
 	// The last state of the junction:
 	bool juncLastState;
+	TimeType juncLastTime;
 };
 
 

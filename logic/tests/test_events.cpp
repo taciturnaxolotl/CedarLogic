@@ -135,3 +135,26 @@ TEST_CASE("a shorter delay never lets an older output change land last") {
 	stepN(c, 10);
 	CHECK(c.getWireState(out) == ZERO);
 }
+
+// The TGATE schedules its own junction events, and had the same overtaking bug.
+TEST_CASE("a shorter TGATE delay never lets an older junction change land last") {
+	Circuit c;
+	IDType drv = makeDriver(c, 1), ctrl = makeDriver(c, 0);
+	IDType wIn = c.newWire(), wOut = c.newWire(), wCtrl = c.newWire();
+	c.connectGateOutput(drv, "OUT_0", wIn);
+	c.connectGateOutput(ctrl, "OUT_0", wCtrl);
+	IDType t = c.newGate("TGATE");
+	c.setGateParameter(t, "DEFAULT_DELAY", "5");
+	c.connectGateInput(t, "T_in", wIn);
+	c.connectGateInput(t, "T_in2", wOut);
+	c.connectGateInput(t, "T_ctrl", wCtrl);
+	stepN(c, 10);
+	REQUIRE(c.getWireState(wOut) == HI_Z);
+
+	c.setGateParameter(ctrl, "OUTPUT_NUM", "1");
+	stepN(c, 1);
+	c.setGateParameter(t, "DEFAULT_DELAY", "1");
+	c.setGateParameter(ctrl, "OUTPUT_NUM", "0");
+	stepN(c, 10);
+	CHECK(c.getWireState(wOut) == HI_Z);
+}
