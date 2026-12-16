@@ -136,10 +136,11 @@ TEST_CASE("A REGISTER wired as a D flip-flop presets and resets asynchronously")
 	// asynchronous, and the two settings must not be read off each other: folding
 	// them together is what made preset/reset wait for a clock edge once (issue #34).
 	Bench ff("REGISTER");
-	for (const char *param : { "INPUT_BITS 1", "NO_HOLD true", "SYNC_LOAD true", "SYNC_SET false", "SYNC_CLEAR false" }) {
-		std::string p(param);
-		ff.c.setGateParameter(ff.gate, p.substr(0, p.find(' ')), p.substr(p.find(' ') + 1));
-	}
+	ff.c.setGateParameter(ff.gate, "INPUT_BITS", "1");
+	ff.c.setGateParameter(ff.gate, "NO_HOLD", "true");
+	ff.c.setGateParameter(ff.gate, "SYNC_LOAD", "true");
+	ff.c.setGateParameter(ff.gate, "SYNC_SET", "false");
+	ff.c.setGateParameter(ff.gate, "SYNC_CLEAR", "false");
 	for (const char *pin : { "IN_0", "clock", "set", "clear" }) ff.drive(pin, 0);
 	IDType q = ff.output("OUT_0");
 	stepN(ff.c, 3);
@@ -260,6 +261,38 @@ TEST_CASE("REGISTER counts up with MAX_COUNT at ULONG_MAX") {
 	CHECK(r.value() == "3");
 }
 
+// A CURRENT_VALUE wider than the register kept its high bits, and a right
+// shift then brought them into view.
+TEST_CASE("REGISTER drops CURRENT_VALUE bits beyond its width") {
+	SUBCASE("value wider than the register") {
+		Register r;
+		r.param("CURRENT_VALUE", "255");
+		CHECK(r.value() == "15");
+		r.drive("shift_left", 0);
+		r.set("shift_enable", 1);
+		r.pulses(1);
+		CHECK(r.out() == 7);
+	}
+	SUBCASE("value sent before INPUT_BITS, as saved files order them") {
+		Bench r("REGISTER");
+		r.c.setGateParameter(r.gate, "CURRENT_VALUE", "11");
+		r.c.setGateParameter(r.gate, "INPUT_BITS", "4");
+		IDType bit3 = r.output("OUT_3");
+		stepN(r.c, 3);
+		CHECK(r.c.getGateParameter(r.gate, "CURRENT_VALUE") == "11");
+		CHECK(r.c.getWireState(bit3) == ONE);
+	}
+	SUBCASE("INPUT_BITS shrunk under a held value") {
+		Register r(8, 200);
+		REQUIRE(r.value() == "200");
+		r.param("INPUT_BITS", "4");
+		r.drive("shift_left", 0);
+		r.set("shift_enable", 1);
+		r.pulses(1);
+		CHECK(r.value() == "4");
+	}
+}
+
 // MAX_COUNT returned false from setParameter, so the carry was not recomputed.
 TEST_CASE("REGISTER recomputes carry out when MAX_COUNT changes") {
 	Register r;
@@ -343,12 +376,94 @@ TEST_CASE("library counter dialogs cap MAX_COUNT at the register width") {
 	CHECK(checked == 4);
 }
 
+// An asserted synchronous control used to swallow a lower-priority
+// asynchronous one, holding it off until a clock edge that might never come.
+TEST_CASE("REGISTER applies an asserted asynchronous control ahead of a waiting synchronous one") {
+	Register r;
+	r.load(3);
+	r.set("IN", 6);
+	r.set("clear", 1); // synchronous by default
+	SUBCASE("async set") {
+		r.param("SYNC_SET", "false");
+		r.set("set", 1);
+		CHECK(r.out() == 15);
+	}
+	SUBCASE("async load") {
+		r.param("SYNC_LOAD", "false");
+		r.set("load", 1);
+		CHECK(r.out() == 6);
+	}
+	SUBCASE("async set still beats sync clear on an edge") {
+		r.param("SYNC_SET", "false");
+		r.set("set", 1);
+		r.pulses(1);
+		CHECK(r.out() == 15);
+	}
+}
+
+TEST_CASE("REGISTER keeps clear ahead of set when both are the same kind") {
+	Register r;
+	r.load(3);
+	SUBCASE("asynchronous") {
+		r.param("SYNC_CLEAR", "false");
+		r.param("SYNC_SET", "false");
+		r.set("set", 1);
+		r.set("clear", 1);
+		CHECK(r.out() == 0);
+	}
+	SUBCASE("synchronous") {
+		r.set("set", 1);
+		r.set("clear", 1);
+		REQUIRE(r.out() == 3);
+		r.pulses(1);
+		CHECK(r.out() == 0);
+	}
+}
+
+// Count and shift read the raw clock edge, so clock_enable=0 did not stop them.
+TEST_CASE("REGISTER count and shift wait while clock_enable is low") {
+	Register r;
+	r.load(4);
+	r.set("clock_enable", 0);
+	SUBCASE("count") {
+		r.set("count_enable", 1);
+		r.pulses(2);
+		CHECK(r.out() == 4);
+		r.set("clock_enable", 1);
+		r.pulses(1);
+		CHECK(r.out() == 5);
+	}
+	SUBCASE("shift") {
+		r.set("shift_enable", 1);
+		r.pulses(2);
+		CHECK(r.out() == 4);
+		r.set("clock_enable", 1);
+		r.pulses(1);
+		CHECK(r.out() == 8);
+	}
+}
+
 TEST_CASE("JKFF sets Q on J=1,K=0") {
 	JK ff;
 	ff.set("J", 1);
 	REQUIRE(ff.Q() == ZERO);
 	ff.pulses(1);
 	CHECK(ff.Q() == ONE);
+}
+
+TEST_CASE("JKFF resets Q on J=0,K=1 and holds on J=K=0") {
+	JK ff;
+	ff.set("J", 1);
+	ff.pulses(1);
+	REQUIRE(ff.Q() == ONE);
+	ff.set("J", 0);
+	ff.set("K", 1);
+	CHECK(ff.Q() == ONE);
+	ff.pulses(1);
+	CHECK(ff.Q() == ZERO);
+	ff.set("K", 0);
+	ff.pulses(1);
+	CHECK(ff.Q() == ZERO);
 }
 
 TEST_CASE("JKFF toggles Q on each clock edge when J=K=1") {
@@ -389,6 +504,14 @@ TEST_CASE("JKFF synchronous set waits for a clock edge") {
 	ff.set("set", 1);
 	CHECK(ff.Q() == ZERO);
 	ff.pulses(1);
+	CHECK(ff.Q() == ONE);
+}
+
+TEST_CASE("JKFF applies an asserted asynchronous set ahead of a waiting synchronous clear") {
+	JK ff;
+	ff.param("SYNC_CLEAR", "true");
+	ff.set("clear", 1);
+	ff.set("set", 1);
 	CHECK(ff.Q() == ONE);
 }
 

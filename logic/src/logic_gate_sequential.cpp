@@ -6,6 +6,7 @@
 #include <cmath>
 #include <algorithm>
 #include <climits>
+#include <array>
 using namespace std;
 #include "logic_gate.h"
 #include "logic_circuit.h"
@@ -16,6 +17,23 @@ bool parseBool( const string &value ) {
 	string word;
 	istringstream( value ) >> word;
 	return word == "true";
+}
+
+enum Action { HOLD, CLEAR, SET, LOAD, COUNT, SHIFT, CLOCK_JK };
+
+// A control input, listed with its peers in priority order.
+struct Control {
+	Action action;
+	bool asserted, sync;
+};
+
+// Asserted asynchronous controls act at once, synchronous ones only on a clock edge;
+// within each kind the earlier control wins, so clear stays ahead of set.
+template< size_t N >
+Action actingControl( const array< Control, N > &controls, bool clockEdge ) {
+	for( const Control &c : controls ) if( c.asserted && !c.sync ) return c.action;
+	if( clockEdge ) for( const Control &c : controls ) if( c.asserted && c.sync ) return c.action;
+	return HOLD;
 }
 
 } // namespace
@@ -41,12 +59,8 @@ Gate_REGISTER::Gate_REGISTER() : Gate_PASS() {
 	// (Load input bus and the output bus are declared by Gate_PASS):
 	declareOutput("carry_out");
 
-// The input state priority goes like this:
-// clear, set, load, count_enable, shift_enable, hold
-// (So if all of these are set to ONE, the gate will CLEAR and ignore the others. So,
-// the input states for the LOAD operation is (load && !clear && !set), even if none of them
-// are syncronous. )
-// Also, when doing a load operation, un-resolvable inputs are defaulted to 0's.
+	// Priority is clear, set, load, count_enable, shift_enable, hold; asserted asynchronous
+	// controls act before synchronous ones, which wait for an enabled clock edge.
 
 	// Set the default settings:
 	syncSet = true;
@@ -71,6 +85,14 @@ void Gate_REGISTER::gateProcess( void ) {
 	vector< StateType > outBus;
 	StateType carryOut = ZERO; // Assume that carry out is reset.
 
+	// Track to see if the current value changes, to know if to send
+	// an update message to the GUI:
+	unsigned long oldCurrentValue = currentValue;
+
+	// Masked here, once both CURRENT_VALUE and INPUT_BITS are known in whatever order they came;
+	// stray high bits would resurface through a right shift.
+	currentValue &= valueMask();
+
 	// If this is the first time this gate has been simulated,
 	// then output the currentValue to the pins:
 	if( firstGateProcess ) {
@@ -78,129 +100,70 @@ void Gate_REGISTER::gateProcess( void ) {
 		outBus = ulong_to_bus( currentValue, inBits );
 	}
 
-	// Track to see if the current value changes, to know if to send
-	// an update message to the GUI:
-	unsigned long oldCurrentValue = currentValue;
+	bool clear = getInputState("clear") == ONE, set = getInputState("set") == ONE, load = getInputState("load") == ONE;
+	bool count = getInputState("count_enable") == ONE, shift = getInputState("shift_enable") == ONE;
+	bool idle = !( clear || set || load || count || shift );
+	const array< Control, 6 > controls = { {
+		{ CLEAR, clear, syncClear },
+		{ SET, set, syncSet },
+		{ LOAD, load, syncLoad },
+		{ COUNT, count, true },
+		{ SHIFT, shift, true },
+		// With hold disabled, an otherwise idle register loads its inputs.
+		{ LOAD, disableHold && idle, syncLoad },
+	} };
 
-	// Update outBus and currentValue based on the input states.
-	if( getInputState("clear") == ONE ) {
-		if(hasClockEdge(syncClear)) {
-			// Clear.
-			currentValue = 0;
-			outBus = ulong_to_bus( currentValue, inBits );
+	switch( actingControl( controls, hasClockEdge() ) ) {
+	case CLEAR:
+		currentValue = 0;
+		outBus = ulong_to_bus( currentValue, inBits );
+		break;
+	case SET:
+		outBus = vector< StateType >( inBits, ONE );
+		currentValue = bus_to_ulong( outBus );
+		break;
+	case LOAD:
+		outBus = getInputBusState("IN");
+		for( StateType &bit : outBus ) {
+			if( (bit == CONFLICT) || (bit == HI_Z) ) bit = UNKNOWN;
 		}
-	} else if( getInputState("set") == ONE ) {
-		if(hasClockEdge(syncSet)) {
-			// Set.
-			vector< StateType > allOnes( inBits, ONE );
-			outBus = allOnes;
-			currentValue = bus_to_ulong( outBus );
-		}
-	} else if( getInputState("load") == ONE ) {
-		if(hasClockEdge(syncLoad)){
-			// Load.
-			vector< StateType > inputBus = getInputBusState("IN");
-			for( unsigned long i = 0; i < inputBus.size(); i++ ) {
-				if( (inputBus[i] == CONFLICT) || (inputBus[i] == HI_Z) ) {
-					inputBus[i] = UNKNOWN;
-				}
-			}
-			currentValue = bus_to_ulong( inputBus );
-			outBus = inputBus;
-		}
-	} else if( getInputState("count_enable") == ONE ) {
-		// Count.
-		if( isRisingEdge("clock") ) {
-			// Only count down if count_up is ZERO. This allows
-			// HI_Z, CONFLICT, and UNKNOWN to favor counting upwards.
-			if( getInputState("count_up") == ZERO ) {
-				// Decrement the counter:
-				if( (currentValue == 0) || (currentValue > countLimit()) ) {
-					currentValue = countLimit();
-				} else {
-					// (currentValue > 0)
-					currentValue--;
-				}
-				outBus = ulong_to_bus( currentValue, inBits );
-			} else {
-				// Increment the counter:
-				currentValue = (currentValue >= countLimit()) ? 0 : currentValue + 1;
-				outBus = ulong_to_bus( currentValue, inBits );
-			}
-		}
-
-		// Set the carry out bit, regardless of the clock edge:		
+		currentValue = bus_to_ulong( outBus );
+		break;
+	case COUNT:
+		// Only count down if count_up is ZERO. This allows
+		// HI_Z, CONFLICT, and UNKNOWN to favor counting upwards.
 		if( getInputState("count_up") == ZERO ) {
-			if( currentValue == 0 ) carryOut = ONE; // Carry out on ZERO count when downcounting.
+			currentValue = ( (currentValue == 0) || (currentValue > countLimit()) ) ? countLimit() : currentValue - 1;
 		} else {
-			if( currentValue == countLimit() ) carryOut = ONE; // Carry out on MAX count when upcounting.
+			currentValue = (currentValue >= countLimit()) ? 0 : currentValue + 1;
 		}
-
-	} else if( getInputState("shift_enable") == ONE ) {
-		// Shift.
-		if( isRisingEdge("clock") ) {
-			if( getInputState("shift_left") == ZERO ) { // Favors "left" if not connected!
-				// Shift right.
-				currentValue >>= 1;
-	
-				outBus = ulong_to_bus( currentValue, inBits );
-				
-				// Add the input carry if needed:
-				if( getInputState("carry_in") == ONE ) {
-					outBus[inBits - 1] = ONE;
-					currentValue = bus_to_ulong( outBus );
-				}
-			} else {
-				// Shift left.
-				currentValue <<= 1;
-
-				// Add the input carry if needed:
-				if( getInputState("carry_in") == ONE ) {
-					currentValue++;
-				}
-
-				// Throw away the extra bits that aren't part of the register,
-				// so that when you switch to "right-shift", it doesn't remember
-				// more than it should!
-				unsigned long mask = 0;
-				for( unsigned long i = 0; i < inBits; i++ ) {
-					mask <<= 1;
-					mask += 1;
-				}
-				currentValue = currentValue & mask;
-
-				// Send the value to the bus:
-				outBus = ulong_to_bus( currentValue, inBits );
-			}
-		}
-
-		// Set the carry out bit, regardless of the clock edge:		
-		vector< StateType > tempBus = ulong_to_bus( currentValue, inBits );
+		outBus = ulong_to_bus( currentValue, inBits );
+		break;
+	case SHIFT:
 		if( getInputState("shift_left") == ZERO ) { // Favors "left" if not connected!
-			// Shift right.
-			carryOut = tempBus[0];
+			currentValue >>= 1;
+			if( getInputState("carry_in") == ONE ) currentValue |= 1UL << (inBits - 1);
 		} else {
-			// Shift left.
-			carryOut = tempBus[tempBus.size() - 1];
+			currentValue <<= 1;
+			if( getInputState("carry_in") == ONE ) currentValue++;
+			// Drop the bit shifted out, so a later right shift doesn't bring it back.
+			currentValue &= valueMask();
 		}
-	} else {
-		// If hold is allowed, then keep the current value.
+		outBus = ulong_to_bus( currentValue, inBits );
+		break;
+	default:
+		break;
+	}
 
-		if( disableHold ) {
-		// Otherwise, load in what is on the input pins:
-			if(hasClockEdge(syncLoad)){
-				// Load.
-				vector< StateType > inputBus = getInputBusState("IN");
-				for( unsigned long i = 0; i < inputBus.size(); i++ ) {
-					if( (inputBus[i] == CONFLICT) || (inputBus[i] == HI_Z) ) {
-						inputBus[i] = UNKNOWN;
-					}
-				}
-				currentValue = bus_to_ulong( inputBus );
-				outBus = inputBus;
-			}
-		}
-
+	// Carry out follows the selected mode, regardless of the clock edge.
+	auto mode = find_if( controls.begin(), controls.end(), []( const Control &c ) { return c.asserted; } );
+	if( mode != controls.end() && mode->action == COUNT ) {
+		// Carry out on ZERO count when downcounting, on MAX count when upcounting.
+		bool down = getInputState("count_up") == ZERO;
+		if( currentValue == (down ? 0 : countLimit()) ) carryOut = ONE;
+	} else if( mode != controls.end() && mode->action == SHIFT ) {
+		vector< StateType > bits = ulong_to_bus( currentValue, inBits );
+		carryOut = ( getInputState("shift_left") == ZERO ) ? bits.front() : bits.back();
 	}
 
 	// Set the output values:
@@ -293,14 +256,18 @@ string Gate_REGISTER::getParameter( string paramName ) {
 	}
 }
 
-// MAX_COUNT can exceed what the register is wide enough to hold.
-unsigned long Gate_REGISTER::countLimit() const {
-	unsigned long widthMax = ( inBits >= sizeof( unsigned long ) * CHAR_BIT ) ? ULONG_MAX : ( 1UL << inBits ) - 1;
-	return min( maxCount, widthMax );
+// The largest value inBits can hold; a full-width shift would overflow a 32-bit long.
+unsigned long Gate_REGISTER::valueMask() const {
+	return ( inBits >= sizeof( unsigned long ) * CHAR_BIT ) ? ULONG_MAX : ( 1UL << inBits ) - 1;
 }
 
-bool Gate_REGISTER::hasClockEdge(bool syncSignal) {
-	return isRisingEdge("clock") && getInputState("clock_enable") != ZERO || !syncSignal;
+// MAX_COUNT can exceed what the register is wide enough to hold.
+unsigned long Gate_REGISTER::countLimit() const {
+	return min( maxCount, valueMask() );
+}
+
+bool Gate_REGISTER::hasClockEdge() {
+	return isRisingEdge("clock") && getInputState("clock_enable") != ZERO;
 }
 
 // **************************** END Register GATE ***********************************
@@ -330,30 +297,29 @@ Gate_JKFF::Gate_JKFF() : Gate() {
 
 // Handle gate events:
 void Gate_JKFF::gateProcess( void ) {
-	// Get the input values (Unknown types are assumed as ZERO!):
+	// Unknown inputs count as ZERO.
 	bool J = (getInputState("J") == ONE);
 	bool K = (getInputState("K") == ONE);
-	bool set = (getInputState("set") == ONE);
-	bool clear = (getInputState("clear") == ONE);
 
-	if( clear ) {
-		if( (syncClear && isRisingEdge("clock")) || !syncClear ) {
-			currentState = ZERO;
-		}
-	} else if( set ) {
-		if( (syncSet && isRisingEdge("clock")) || !syncSet ) {
-			currentState = ONE;
-		}
-	} else if( isRisingEdge("clock") ) {
-		if( !J && !K ) {
-			currentState = currentState; // Hold
-		} else if( !J && K ) {
-			currentState = ZERO; // Reset
-		} else if( J && !K ) {
-			currentState = ONE; // Set
-		} else if( J && K ) {
-			currentState = (currentState == ONE) ? ZERO : ONE; // Toggle
-		}
+	const array< Control, 3 > controls = { {
+		{ CLEAR, getInputState("clear") == ONE, syncClear },
+		{ SET, getInputState("set") == ONE, syncSet },
+		{ CLOCK_JK, true, true },
+	} };
+	switch( actingControl( controls, isRisingEdge("clock") ) ) {
+	case CLEAR:
+		currentState = ZERO;
+		break;
+	case SET:
+		currentState = ONE;
+		break;
+	case CLOCK_JK:
+		if( J && K ) currentState = (currentState == ONE) ? ZERO : ONE;
+		else if( J ) currentState = ONE;
+		else if( K ) currentState = ZERO;
+		break;
+	default:
+		break;
 	}
 	// Set the output values:
 	setOutputState("Q", currentState);

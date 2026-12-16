@@ -417,6 +417,7 @@ protected:
 	// The maximum count of this counter (maximum value).
 	// (BCD is 9, 4-bit binary is 15.)
 	unsigned long maxCount;
+	unsigned long valueMask() const;
 	unsigned long countLimit() const;
 
 	unsigned long currentValue;
@@ -425,10 +426,8 @@ protected:
 	// nicely when loading them or making new ones:
 	bool firstGateProcess;
 
-	// The clock pin had a triggering edge and clocking is enabled,
-	// or the register isn't synched to a clock.
-	// syncSignal indicates whether this operation is synchronous.
-	bool hasClockEdge(bool syncSignal);
+	// The clock pin had a rising edge and clocking is enabled.
+	bool hasClockEdge();
 };
 
 
