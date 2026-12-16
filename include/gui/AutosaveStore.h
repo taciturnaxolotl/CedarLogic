@@ -83,7 +83,8 @@ typedef std::function<bool(const std::string& path)> ReadableTest;
 // rename. If it reads as a circuit it is newer than the committed snapshot, and
 // sometimes the only one there is, so the rename is finished here on the dead
 // session's behalf. If it does not read, it was caught mid-write and is thrown
-// away. Anything left untouched for a month goes the same way.
+// away. Anything left untouched for a month goes the same way, and so does any
+// other file in the directory untouched for a month.
 std::vector<AutosaveEntry> findRecoverable(const ReadableTest& isReadable);
 
 // Take another session's snapshot over as this one's own, keeping what it says

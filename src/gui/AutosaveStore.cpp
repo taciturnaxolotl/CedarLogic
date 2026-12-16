@@ -160,6 +160,8 @@ Liveness livenessOf(const wxString& id) {
 // A "key: value" record, kept plain text so anyone poking around in the
 // directory after a bad day can read it without the app.
 bool readRecord(const wxString& path, AutosaveEntry* out) {
+	// A session that crashed before its first record has none; opening it anyway logs an error dialog.
+	if (!wxFileName::FileExists(path)) return false;
 	wxTextFile file;
 	if (!file.Open(path)) return false;
 	for (wxString line = file.GetFirstLine(); !file.Eof(); line = file.GetNextLine()) {
@@ -229,19 +231,29 @@ wxString whenWritten(const wxString& path) {
 	return modified.Format("%Y-%m-%d %H:%M");
 }
 
+bool touchedWithin(const wxString& path, int days) {
+	wxDateTime modified;
+	return modifiedTime(path, &modified) &&
+	       modified.IsLaterThan(wxDateTime::Now() - wxTimeSpan::Days(days));
+}
+
 // How long ago a session last wrote anything at all, judged by whichever of its
 // files was touched most recently.
 bool untouchedFor(const wxString& id, int days) {
 	const wxString paths[] = { snapshotFor(id), pendingFor(id),
 	                           recordFor(id), lockFor(id) };
-	const wxDateTime cutoff = wxDateTime::Now() - wxTimeSpan::Days(days);
 	for (unsigned int i = 0; i < WXSIZEOF(paths); i++) {
-		wxDateTime modified;
-		if (modifiedTime(paths[i], &modified) && modified.IsLaterThan(cutoff)) {
-			return false;
-		}
+		if (touchedWithin(paths[i], days)) return false;
 	}
 	return true;
+}
+
+// wxTempFile's leftover from a crashed save: "<target>XXXXXX" on Unix, "<3 chars><hex>.tmp" on Windows.
+void removeStaleStrays(const std::vector<wxString>& names) {
+	for (const wxString& name : names) {
+		const wxString path = wxFileName(storeDir(), name).GetFullPath();
+		if (!touchedWithin(path, MAX_AGE_DAYS)) removeIfPresent(path);
+	}
 }
 
 // Finish the rename a dead session did not live to make. A snapshot is written
@@ -310,12 +322,15 @@ std::vector<AutosaveEntry> findRecoverable(const ReadableTest& isReadable) {
 	// died between those two steps leaves a good .cdl that a records-only sweep
 	// would neither offer nor ever clean up.
 	std::set<wxString> ids;
+	std::vector<wxString> strays;
 	wxString name;
 	for (bool more = dir.GetFirst(&name, wxEmptyString, wxDIR_FILES); more;
 	     more = dir.GetNext(&name)) {
 		const wxString id = idFromFilename(name);
-		if (!id.empty() && id != sessionId()) ids.insert(id);
+		if (id.empty()) strays.push_back(name);
+		else if (id != sessionId()) ids.insert(id);
 	}
+	removeStaleStrays(strays);
 
 	for (std::set<wxString>::const_iterator it = ids.begin(); it != ids.end(); ++it) {
 		const wxString id = *it;
