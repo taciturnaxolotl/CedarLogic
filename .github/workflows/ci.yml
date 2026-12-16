@@ -182,6 +182,8 @@ jobs:
 
       # The only run of the format suite against MSVC's number parsing.
       - name: format/ suite
+        env:
+          CEDARLOGIC_REQUIRE_COMMA_LOCALE: "1"
         run: ctest --test-dir build -C Release -R format_tests --no-tests=error --output-on-failure
 
       # Same check release.yml runs before shipping: --render-gate builds the

@@ -280,15 +280,18 @@ jobs:
       # them disappears the moment this runner is recycled. The installer now
       # carries a copy too, so reports from a fresh install symbolize
       # themselves. This zip is what resolves reports from older installs.
+      # The signed exe goes in beside the .pdb: Sentry unwinds 32-bit frames with it.
       - name: Stage debug symbols
         shell: pwsh
         run: |
           $pdb = Get-ChildItem -Path build -Filter CedarLogic.pdb -Recurse |
                  Sort-Object Length -Descending | Select-Object -First 1
           if (-not $pdb) { throw "No CedarLogic.pdb was produced; crash reports would stay unreadable." }
+          $exe = ("${{ steps.smoke.outputs.files }}" -split ",")[0]
+          if (-not (Get-AuthenticodeSignature $exe).SignerCertificate) { throw "$exe is not signed, so it is not the exe that ships." }
           $ver = "${{ steps.version.outputs.version }}"
           Write-Host "PDB: $($pdb.FullName) ($([math]::Round($pdb.Length/1MB,1)) MB)"
-          Compress-Archive -Path $pdb.FullName -DestinationPath "build/CedarLogic-$ver-win32.pdb.zip" -Force
+          Compress-Archive -Path $pdb.FullName, $exe -DestinationPath "build/CedarLogic-$ver-win32.pdb.zip" -Force
 
       - name: Upload Windows Installer
         uses: actions/upload-artifact@v7
@@ -704,10 +707,8 @@ jobs:
       # which by default they are not. So this blocks the release rather than
       # trailing behind it.
       #
-      # All three platforms go up together: the Windows .pdb (with the .exe
-      # beside it, because on Windows the unwinding information lives in the
-      # executable rather than the .pdb), the macOS .dSYM, and the debug file
-      # split out of the Linux binary.
+      # All three platforms go up together: the Windows .pdb with the signed
+      # CedarLogic.exe from the same zip, the macOS .dSYM, and the Linux .debug.
       - name: Upload debug symbols
         if: vars.SENTRY_DSN != ''
         env:
@@ -734,7 +735,7 @@ jobs:
           for gz in artifacts/*/CedarLogic-*-Linux.debug.gz; do
             [ -e "$gz" ] && gunzip -c "$gz" > symbols/CedarLogic.debug
           done
-          cp artifacts/windows-installer/CedarLogic-*-win32.exe symbols/
+          [ -e symbols/CedarLogic.exe ] || { echo "No CedarLogic.exe beside the .pdb; Windows reports would not unwind." >&2; exit 1; }
           find symbols -type f | head -50
 
           curl -sL https://sentry.io/get-cli/ | bash
