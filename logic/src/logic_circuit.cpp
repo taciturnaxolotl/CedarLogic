@@ -80,8 +80,8 @@ void Circuit::stepOnlyGates(){
 //End of Edit*****************************
 
 
-// Events past this per step stay queued for the next one; never drop them.
-static const int MAX_EVENTS_PER_STEP = 10000;
+// Zero-delay answers at one time that still keep coming after this many rounds are a loop.
+static const int MAX_DELTA_CYCLES = 1000;
 
 // A circuit that has not settled by then is oscillating; it simulates on from there.
 static const int MAX_SETTLE_WAVES = 1000;
@@ -104,14 +104,21 @@ void Circuit::step(ID_SET< IDType > *changedWires)
 
 	stepOnlyGates();
 
-	applyEvents(systemTime, changedWires);
-
-	// Update all of the gates and retrieve the events from them:
-	for (IDType gateID : resolveWires(changedWires)) {
-		// Gathered from the wires' output lists, which are not always pruned
-		// when a gate goes away. Same hazard as stepOnlyGates.
-		if (GATE_PTR gate = getGate(gateID)) gate->updateGate(gateID, this);
-	}
+	// Every event due now is applied before time moves, including zero-delay answers (delta cycles).
+	auto eventsDue = [this]() { return !eventQueue.empty() && eventQueue.top().eventTime <= systemTime; };
+	int delta = 0;
+	do {
+		ID_SET< IDType > deltaWires;
+		applyEvents(systemTime, &deltaWires);
+		for (IDType gateID : resolveWires(&deltaWires)) {
+			// Gathered from the wires' output lists, which are not always pruned
+			// when a gate goes away. Same hazard as stepOnlyGates.
+			if (GATE_PTR gate = getGate(gateID)) gate->updateGate(gateID, this);
+		}
+		changedWires->insert(deltaWires.begin(), deltaWires.end());
+	} while (eventsDue() && ++delta < MAX_DELTA_CYCLES);
+	// What a zero-delay loop leaves due is applied next step, so it oscillates once per step.
+	if (eventsDue()) WARNING("Circuit::step() - zero-delay loop did not settle.");
 	changedWires->insert(settledWires.begin(), settledWires.end());
 
 	// Increment the system timer, because this timestep is complete:
@@ -141,9 +148,7 @@ ID_SET< IDType > Circuit::settle()
 
 void Circuit::applyEvents(TimeType until, ID_SET< IDType > *changedWires)
 {
-	int processedEvents = 0;
-	while (!eventQueue.empty() && eventQueue.top().eventTime <= until
-	       && processedEvents < MAX_EVENTS_PER_STEP) {
+	while (!eventQueue.empty() && eventQueue.top().eventTime <= until) {
 		Event myEvent = eventQueue.top();
 		eventQueue.pop();
 
@@ -173,8 +178,6 @@ void Circuit::applyEvents(TimeType until, ID_SET< IDType > *changedWires)
 				changedWires->insert(wireGroup.begin(), wireGroup.end());
 			}
 		}
-
-		processedEvents++;
 	}
 }
 
