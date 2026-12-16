@@ -676,6 +676,12 @@ void MainFrame::clearDocument() {
 	saveFormatDecided = false;
 }
 
+// What Open and Save As both say about a file someone else holds the lock on.
+static wxString openElsewhereWarning(const std::string &holder) {
+	return "This circuit is already open elsewhere:\n\n    " + wxString(holder) +
+		"\n\nIf you both save it, whoever saves last wins and the other's work is lost.";
+}
+
 bool MainFrame::loadCircuitFile( string fileName, bool asCopy ){
 	wxASSERT(!simTimer->IsRunning() && !idleTimer->IsRunning());
 	wxString path = fileName;
@@ -686,10 +692,8 @@ bool MainFrame::loadCircuitFile( string fileName, bool asCopy ){
 	const std::string holder = asCopy ? std::string() : FileLock::heldBy(fileName);
 	if (!holder.empty() && !renderMode().headlessRender) {
 		wxMessageDialog dialog(this,
-			"This circuit is already open elsewhere:\n\n    " + wxString(holder) +
-			"\n\nIf you both save it, whoever saves last wins and the other's "
-			"work is lost.\n\nOpen a copy instead? (Save will then ask where to "
-			"put it, leaving the original alone.)",
+			openElsewhereWarning(holder) + "\n\nOpen a copy instead? (Save will then ask "
+			"where to put it, leaving the original alone.)",
 			"Circuit Already Open",
 			wxYES_NO | wxCANCEL | wxYES_DEFAULT | wxICON_EXCLAMATION);
 		dialog.SetYesNoCancelLabels("Open a Copy", "Open Anyway", "Cancel");
@@ -860,6 +864,14 @@ bool MainFrame::saveDocumentAs() {
 		? lastDirectory : wxFileName(recoveredFrom).GetPath());
 	if (dialog.ShowModal() != wxID_OK) return false;
 	wxString path = dialog.GetPath();
+	// Ask before overwriting a file someone else has open.
+	const std::string holder = FileLock::heldBy(path.ToStdString());
+	if (!holder.empty()) {
+		wxMessageDialog ask(this, openElsewhereWarning(holder) + "\n\nSave over it anyway?",
+			"Circuit Already Open", wxYES_NO | wxNO_DEFAULT | wxICON_EXCLAMATION);
+		ask.SetYesNoLabels("Save Anyway", "Cancel");
+		if (ask.ShowModal() != wxID_YES) return false;
+	}
 	if (!writeDocument(path)) return false;
 	openedFilename = path;
 	recoveredFrom = "";   // it has a home of its own now
