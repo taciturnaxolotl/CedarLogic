@@ -135,6 +135,70 @@ void applyDecoderWidth(CircuitFile &cf, std::vector<MigrationNotice> &out) {
 	}
 }
 
+// -- text encoding ---------------------------------------------------------------
+// Windows builds stored labels as Windows-1252 bytes; everything that reads them
+// now expects UTF-8, so bytes that are not valid UTF-8 are taken to be 1252.
+
+bool isValidUtf8(const std::string &s) {
+	for (size_t i = 0; i < s.size();) {
+		const unsigned char c = (unsigned char)s[i];
+		size_t len;
+		unsigned cp;
+		if (c < 0x80) { i++; continue; }
+		else if (c >= 0xC2 && c <= 0xDF) { len = 2; cp = c & 0x1F; }
+		else if (c >= 0xE0 && c <= 0xEF) { len = 3; cp = c & 0x0F; }
+		else if (c >= 0xF0 && c <= 0xF4) { len = 4; cp = c & 0x07; }
+		else return false;
+		if (i + len > s.size()) return false;
+		for (size_t k = 1; k < len; k++) {
+			const unsigned char cc = (unsigned char)s[i + k];
+			if ((cc & 0xC0) != 0x80) return false;
+			cp = (cp << 6) | (cc & 0x3F);
+		}
+		// Overlong forms, UTF-16 surrogates, and anything past U+10FFFF.
+		if ((len == 3 && cp < 0x800) || (len == 4 && cp < 0x10000) ||
+		    (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
+			return false;
+		i += len;
+	}
+	return true;
+}
+
+// 0x80-0x9F, where 1252 differs from Latin-1. Its five unassigned bytes keep their
+// own code points, as Windows' own conversion does.
+const unsigned short kCp1252High[32] = {
+	0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+	0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+	0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+	0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
+};
+
+std::string cp1252ToUtf8(const std::string &s) {
+	std::string out;
+	out.reserve(s.size() * 2);
+	for (unsigned char c : s) {
+		const unsigned cp = (c >= 0x80 && c <= 0x9F) ? kCp1252High[c - 0x80] : c;
+		if (cp < 0x80) {
+			out += (char)cp;
+		} else if (cp < 0x800) {
+			out += (char)(0xC0 | (cp >> 6));
+			out += (char)(0x80 | (cp & 0x3F));
+		} else {
+			out += (char)(0xE0 | (cp >> 12));
+			out += (char)(0x80 | ((cp >> 6) & 0x3F));
+			out += (char)(0x80 | (cp & 0x3F));
+		}
+	}
+	return out;
+}
+
+void repairLegacyText(CircuitFile &cf) {
+	for (Page &page : cf.pages)
+		for (GateInstance &g : page.gates)
+			for (Param &p : g.params)
+				if (!isValidUtf8(p.value)) p.value = cp1252ToUtf8(p.value);
+}
+
 using Handler = void (*)(CircuitFile &, std::vector<MigrationNotice> &);
 
 const Handler kHandlers[] = { applyRenames, applyDecoderWidth };
@@ -179,6 +243,8 @@ LoadResult loadCircuit(const std::string &text) {
 	default:
 		throw std::runtime_error("loadCircuit: unrecognized .cdl format");
 	}
+	// v3 files too: Windows builds have written them with 1252 labels as well.
+	repairLegacyText(r.file);
 	return r;
 }
 

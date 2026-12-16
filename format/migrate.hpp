@@ -31,7 +31,8 @@ struct LoadResult {
 };
 
 // Detect the format, parse it, and (for legacy files) run the migration handlers.
-// v3 files pass through unmigrated. Throws std::runtime_error on unreadable input.
+// v3 files pass through unmigrated. Param values that are not valid UTF-8 are read
+// as Windows-1252, either way. Throws std::runtime_error on unreadable input.
 LoadResult loadCircuit(const std::string &text);
 
 // Whether text was saved by a newer CedarLogic than appVersion: a legacy file whose

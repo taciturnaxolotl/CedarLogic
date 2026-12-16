@@ -139,6 +139,34 @@ TEST_CASE("loadCircuit passes a v3 document through without migrating") {
 	CHECK(r.notices.empty());
 }
 
+// A label param carrying `label`, in a minimal v3 document.
+static std::string loadedLabel(const std::string &label) {
+	const std::string v3 =
+	    "(cedarlogic (version 3) (generator \"t\")"
+	    " (page 0 (gate \"AA_LABEL\" (uuid \"1\") (at 0 0) (angle 0)"
+	    " (gparam \"LABEL_TEXT\" \"" + label + "\"))))";
+	return loadCircuit(v3).file.pages.at(0).gates.at(0).params.at(0).value;
+}
+
+TEST_CASE("Labels saved as Windows-1252 are read back as UTF-8") {
+	CHECK(loadedLabel("plain") == "plain");
+	CHECK(loadedLabel("caf\xC3\xA9 \xE2\x82\xAC") == "caf\xC3\xA9 \xE2\x82\xAC"); // valid UTF-8 untouched
+	CHECK(loadedLabel("caf\xE9") == "caf\xC3\xA9");                                 // 0xE9 -> U+00E9
+	CHECK(loadedLabel("\x80\x99\x9F") == "\xE2\x82\xAC\xE2\x84\xA2\xC5\xB8");      // euro, trade mark, Y diaeresis
+	CHECK(loadedLabel("\x81") == "\xC2\x81");                                          // unassigned byte keeps its code point
+	CHECK(loadedLabel("\xC3\x28") == "\xC3\x83(");                                     // broken UTF-8 is 1252 too
+	CHECK(loadedLabel("\xED\xA0\x80") == "\xC3\xAD\xC2\xA0\xE2\x82\xAC");             // a surrogate is not valid UTF-8
+
+	const std::string v1 =
+	    "<circuit><page 0><gate><ID>0</ID><type>AA_LABEL</type><position>0,0</position>"
+	    "<gparam>LABEL_TEXT Stra\xDF" "e</gparam></gate></page 0></circuit>";
+	const LoadResult r = loadCircuit(v1);
+	bool found = false;
+	for (const Param &p : r.file.pages.at(0).gates.at(0).params)
+		if (p.name == "LABEL_TEXT") { found = true; CHECK(p.value == "Stra\xC3\x9F" "e"); }
+	CHECK(found);
+}
+
 TEST_CASE("An absurd INPUT_BITS does not reach the shift") {
 	// 1 << 31 is undefined behavior, and in practice went negative and flagged
 	// nearly every output. INPUT_BITS comes straight from the file, unbounded.
