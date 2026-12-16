@@ -242,7 +242,7 @@ bool MainApp::OnInit()
         } else if (st.disabledByPolicy) {
             out += "DISABLED by administrator policy\n";
         } else if (!st.active) {
-            out += "INACTIVE (the helper was not found beside the program)\n";
+            out += "INACTIVE (the helper crashpad_handler was not found)\n";
         } else {
             out += "enabled\n";
         }

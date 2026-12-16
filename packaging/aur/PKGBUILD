@@ -9,6 +9,7 @@ license=('GPL-3.0-or-later')
 depends=('gtk3' 'libglvnd' 'fontconfig' 'cairo' 'pango' 'gdk-pixbuf2' 'glib2'
          'libpng' 'zlib' 'wayland' 'libxkbcommon' 'libx11' 'gcc-libs' 'glibc'
          'hicolor-icon-theme')
+optdepends=('curl: sending crash reports')
 provides=('cedarlogic')
 conflicts=('cedarlogic')
 # The debug info is already split out and uploaded to Sentry. The symbol table
@@ -19,7 +20,8 @@ sha256sums=('dbbcb4857726a1c52d07da4e24b59fcd22a035f847c15f43803be751714a3da0')
 
 package() {
     cd "CedarLogic-$pkgver-Linux"
-    install -Dm755 -t "$pkgdir/usr/bin" bin/CedarLogic bin/crashpad_handler
+    install -Dm755 -t "$pkgdir/usr/bin" bin/CedarLogic
+    install -Dm755 -t "$pkgdir/usr/libexec/cedarlogic" libexec/cedarlogic/crashpad_handler
     install -Dm644 share/applications/CedarLogic.desktop \
         "$pkgdir/usr/share/applications/CedarLogic.desktop"
     install -Dm644 share/mime/packages/CedarLogic.xml \

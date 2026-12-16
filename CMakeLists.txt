@@ -259,8 +259,7 @@ if(SENTRY_DSN AND NOT EMSCRIPTEN)
     set(SENTRY_VERSION "0.17.0")
     # CMake skips a subdirectory's install() rules entirely when it is added
     # EXCLUDE_FROM_ALL, which is the whole fix for sentry installing its own
-    # static libraries into our program folder. The keyword reached
-    # FetchContent in 3.28; older CMake sweeps up afterwards instead.
+    # static libraries into our program folder. FetchContent takes the keyword from 3.28.
     if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
         set(SENTRY_EXCLUDE EXCLUDE_FROM_ALL)
     endif()
@@ -295,7 +294,16 @@ if(SENTRY_DSN AND NOT EMSCRIPTEN)
         set(SENTRY_LINK_CURL OFF CACHE STRING "" FORCE)
     endif()
 
-    FetchContent_MakeAvailable(sentry)
+    if(SENTRY_EXCLUDE)
+        FetchContent_MakeAvailable(sentry)
+    else()
+        # What MakeAvailable does with EXCLUDE_FROM_ALL, by hand.
+        FetchContent_GetProperties(sentry)
+        if(NOT sentry_POPULATED)
+            FetchContent_Populate(sentry)
+            add_subdirectory("${sentry_SOURCE_DIR}" "${sentry_BINARY_DIR}" EXCLUDE_FROM_ALL)
+        endif()
+    endif()
 
     # crashpad_handler is a separate program, and has to be: the whole point is
     # that it is still alive and uninvolved when the app is not. It has to be
@@ -481,6 +489,14 @@ if(SENTRY_DSN AND NOT EMSCRIPTEN)
     target_link_libraries(CedarLogic PRIVATE sentry::sentry)
     target_compile_definitions(CedarLogic PRIVATE
         CEDARLOGIC_SENTRY_DSN="${SENTRY_DSN}")
+    if(UNIX AND NOT APPLE)
+        # Under libexec, not bin: /usr/bin/crashpad_handler is a name other packages ship too.
+        set(CEDARLOGIC_HANDLER_DIR "${CMAKE_INSTALL_LIBEXECDIR}/cedarlogic")
+        file(RELATIVE_PATH _handlerFromExe "${CMAKE_INSTALL_FULL_BINDIR}"
+             "${CMAKE_INSTALL_FULL_LIBEXECDIR}/cedarlogic")
+        target_compile_definitions(CedarLogic PRIVATE
+            CEDARLOGIC_HANDLER_RELDIR="${_handlerFromExe}")
+    endif()
     # The handler has to sit beside the executable at runtime, so put it there
     # at build time too -- otherwise reporting works from an installed copy and
     # silently does nothing when running out of the build directory.
@@ -687,15 +703,7 @@ if(SENTRY_DSN AND NOT EMSCRIPTEN)
                 DESTINATION "CedarLogic.app/Contents/MacOS")
     else()
         install(PROGRAMS "$<TARGET_FILE:crashpad_handler>"
-                DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    endif()
-
-    # Where EXCLUDE_FROM_ALL was unavailable, crashpad's install rules did fire
-    # and have to be undone. Added last on purpose: CMake runs a directory's own
-    # install rules before descending, so a sweep written here would run before
-    # the files it removes exist.
-    if(NOT SENTRY_EXCLUDE)
-        add_subdirectory(cmake/install-cleanup)
+                DESTINATION "${CEDARLOGIC_HANDLER_DIR}")
     endif()
 endif()
 

@@ -32,12 +32,18 @@ const char *const kPolicyValue = "DisableCrashReporting";
 
 // The handler is a second program, and has to be: the whole point is that it is
 // still alive and uninvolved when this one is not. It is installed beside the
-// executable, which inside a macOS bundle means Contents/MacOS.
+// executable (inside a macOS bundle, Contents/MacOS), except on Linux.
 wxFileName handlerPath() {
     wxFileName exe(wxStandardPaths::Get().GetExecutablePath());
     wxFileName handler(exe.GetPath(), "crashpad_handler");
 #ifdef _WIN32
     handler.SetExt("exe");
+#elif defined(CEDARLOGIC_HANDLER_RELDIR)
+    // Installed under libexec; only the build tree stages it beside the executable.
+    if (!handler.FileExists()) {
+        handler.Assign(exe.GetPath() + "/" + CEDARLOGIC_HANDLER_RELDIR, "crashpad_handler");
+        handler.Normalize(wxPATH_NORM_DOTS);
+    }
 #endif
     return handler;
 }

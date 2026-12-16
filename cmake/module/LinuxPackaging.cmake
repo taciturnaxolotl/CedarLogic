@@ -19,6 +19,8 @@ set(CPACK_DEBIAN_PACKAGE_VERSION "${_cl_pkg_version}")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 set(CPACK_DEBIAN_PACKAGE_SECTION "electronics")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+# Crash reports reach libcurl through dlopen, so it is wanted but never required.
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "libcurl4 | libcurl4t64")
 
 set(CPACK_RPM_PACKAGE_NAME "cedarlogic")
 set(CPACK_RPM_PACKAGE_VERSION "${_cl_pkg_version}")
@@ -26,6 +28,7 @@ set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_PACKAGE_LICENSE "GPL-3.0-or-later")
 set(CPACK_RPM_PACKAGE_GROUP "Applications/Engineering")
 set(CPACK_RPM_PACKAGE_URL "${CPACK_PACKAGE_HOMEPAGE_URL}")
+set(CPACK_RPM_PACKAGE_RECOMMENDS "libcurl")
 # Directories the distro already owns. Claiming them too makes rpm refuse the
 # install as a conflict with the filesystem package.
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
