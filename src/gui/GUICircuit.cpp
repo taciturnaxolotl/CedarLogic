@@ -69,6 +69,8 @@ guiGate* GUICircuit::createGate(string gateName, long id, bool noOscope) {
 	}
 
 	if (id == -1) id = getNextAvailableGateID();
+	// Never hand a deleted gate's id out again, or undoing that delete would find it taken.
+	nextGateID = std::max<unsigned long>(nextGateID, id);
 
 	// Refuse an id that is already taken. Storing over the entry would destroy
 	// the gate living there, and the canvas, the collision checker and every
@@ -179,6 +181,7 @@ void GUICircuit::deleteGate(unsigned long gid, bool waitToUpdate) {
 
 guiWire* GUICircuit::createWire(const std::vector<IDType> &wireIds) {
 	if (guiWire *existing = getWire(wireIds[0])) return existing;
+	for (IDType id : wireIds) nextWireID = std::max<unsigned long>(nextWireID, id);
 
 	auto wire = std::make_unique<guiWire>();
 	wire->setCircuit(this); // so the wire can resolve connection gids to live gates

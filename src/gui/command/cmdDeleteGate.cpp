@@ -101,13 +101,15 @@ bool cmdDeleteGate::Do() {
 }
 
 bool cmdDeleteGate::Undo() {
-	gCircuit->createGate(gateType, gateId, true);
+	// Ids are never reused within a document, so a taken id means broken history: refuse rather than graft.
+	guiGate *gate = gCircuit->createGate(gateType, gateId, true);
+	if (gate == nullptr) return false;
 
 	std::string logicType = gateLibrary().libParser.getGateLogicType(gateType);
 	if (logicType.size() > 0) {
 		gCircuit->sendMessageToCore(klsMessage::Message(klsMessage::MT_CREATE_GATE, new klsMessage::Message_CREATE_GATE(logicType, gateId)));
 	}
-	gCanvas->insertGate(gateId, gCircuit->getGate(gateId), 0, 0);
+	gCanvas->insertGate(gateId, gate, 0, 0);
 
 	while (!(cmdList.empty())) {
 		cmdList.top()->Undo();

@@ -1235,6 +1235,7 @@ void GUICanvas::cancelDrag() {
 				w->setSegmentMap(preMoveWire[i].oldWireTree);
 				w->select();
 			}
+			preMoveWire.clear();
 		}
 	}
 	currentDragState = DRAG_NONE;
@@ -1246,7 +1247,7 @@ void GUICanvas::OnKeyDown(wxKeyEvent& event) {
 	switch (event.GetKeyCode()) {
 	case WXK_DELETE:
 	case WXK_BACK:  // macOS "delete" key (backspace)
-		if (currentDragState == DRAG_NONE && !(this->isLocked())) deleteSelection();
+		deleteSelection();
 		break;
 	case WXK_ESCAPE:
 		cancelDrag();
@@ -1281,7 +1282,7 @@ void GUICanvas::OnKeyDown(wxKeyEvent& event) {
 		break;
 	case 'A':
 	case 'a':
-		if (!event.ControlDown() && !event.AltDown() && !event.CmdDown() && currentDragState == DRAG_NONE && !this->isLocked()) {
+		if (!event.ControlDown() && !event.AltDown() && !event.CmdDown() && canEdit()) {
 #ifdef __WXOSX__
 			QuickAddDialog* dlg = new QuickAddDialog(wxTheApp->GetTopWindow());
 			dlg->Bind(wxEVT_WINDOW_MODAL_DIALOG_CLOSED, [dlg](wxWindowModalDialogEvent& evt) {
@@ -1311,6 +1312,7 @@ void GUICanvas::OnKeyDown(wxKeyEvent& event) {
 }
 
 void GUICanvas::deleteSelection() {
+	if (!canEdit()) return;
 	// whatever is in the selected vectors goes
 	if (selectedWires.size() > 0 || selectedGates.size() > 0) submitCommand( new cmdDeleteSelection( gCircuit, this, selectedGates, selectedWires ) );
 	selectedWires.clear();
@@ -1347,15 +1349,15 @@ void GUICanvas::copyBlockToClipboard () {
 }
 
 void GUICanvas::cutSelectionToClipboard () {
+	if (!canEdit()) return;
 	// Copy first -- deleteSelection() clears the selection vectors it reads from.
 	copyBlockToClipboard();
 	deleteSelection();
 }
 
 void GUICanvas::pasteBlockFromClipboard () {
-	if (this->isLocked()) return;
 	// One paste at a time; a second would orphan the first.
-	if (isWithinPaste || currentDragState != DRAG_NONE) return;
+	if (!canEdit()) return;
 	
 	klsClipboard myClipboard;
 	pasteCommand = myClipboard.pasteBlock( gCircuit, this );

@@ -144,6 +144,10 @@ public:
 
     void OnKeyDown(wxKeyEvent& event);
     void cancelDrag() override;   // cancel an in-progress drag (Escape / lost capture)
+	// A paste still floating or a drag under way: half-made edits only this canvas can finish or cancel.
+	bool isBusy() const { return isWithinPaste || currentDragState != DRAG_NONE; }
+	// Whether the selection may be edited right now.
+	bool canEdit() const { return !isLocked() && !isBusy(); }
 	
 	void OnSize( void ) { Update(); };
 	

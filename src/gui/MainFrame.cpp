@@ -583,7 +583,7 @@ void MainFrame::OnClose(wxCloseEvent& event) {
 	// so that the application terminates normally.  KAS 4/26/07
 	static bool destroy = false;
 	
-	pauseTimers();
+	quiesceEdits();
 
 	// Allow the user to save the file, unless we are in the midst of terminating the app!!, KAS 4/26/07	
 	// destroy postpones destruction until wxWidgets cleans up, KAS 4/26/07
@@ -644,7 +644,7 @@ void MainFrame::OnOpen(wxCommandEvent& WXUNUSED(event)) {
 
 // Timers held and unsaved work settled before `replace` runs, so no dialog it shows can step the sim.
 void MainFrame::replaceDocument(const std::function<void()> &replace) {
-	pauseTimers();
+	quiesceEdits();
 	if (settleUnsavedChanges()) replace();
 	currentCanvas->Update();
 	resumeTimers(TIMER_POLL_MS);
@@ -802,6 +802,7 @@ bool MainFrame::saveDocument() {
 // Save, then tell the user how it went: an error if it failed, its caveats if it
 // wrote with any. `action` is "Save" or "Export". True when the file was written.
 bool MainFrame::saveAndReport(const wxString &path, int format, const wxString &action) {
+	cancelCanvasDrags();
 	if (!save((string)path, format)) {
 		wxMessageBox("Failed to " + action.Lower() + " file:\n\n" + lastSaveError, action + " Error", wxOK | wxICON_ERROR, this);
 		return false;
@@ -1127,7 +1128,7 @@ void MainFrame::OnUndo(wxCommandEvent& event) {
 	// lists and fire core messages; with a running simulation the step timer is
 	// concurrently syncing wire state and repainting (MT_DONESTEP), and the two
 	// race and crash. Pausing the sim by hand avoids it, and so does this.
-	pauseTimers();
+	quiesceEdits();
 	// Switch to the page this command affects, so an undo on another tab is shown
 	// where it happens instead of silently changing an off-screen page.
 	klsCommand *cmd = (klsCommand *)commandProcessor->GetCurrentCommand();
@@ -1140,7 +1141,7 @@ void MainFrame::OnUndo(wxCommandEvent& event) {
 }
 
 void MainFrame::OnRedo(wxCommandEvent& event) {
-	pauseTimers();
+	quiesceEdits();
 	// The redo target is the command just after the current position; switch to
 	// its page before re-doing it (see OnUndo).
 	wxList &cmds = commandProcessor->GetCommands();
@@ -1157,6 +1158,24 @@ void MainFrame::OnRedo(wxCommandEvent& event) {
 	if (cmd != NULL) { int p = cmd->pageToShow(false); if (p >= 0) showCanvasIndex(p); }
 	resumeTimers(TIMER_POLL_MS);
 	currentCanvas->Update();
+}
+
+// History, tab, lock, write and document changes would strand or capture a half-done edit, so end it first.
+void MainFrame::cancelCanvasDrags() {
+	for (GUICanvas *canvas : canvases)
+		if (canvas->isBusy()) canvas->cancelDrag();
+}
+
+// Nothing half-made on a canvas and no sim step, before an action that rewrites the circuit.
+void MainFrame::quiesceEdits() {
+	cancelCanvasDrags();
+	pauseTimers();
+}
+
+bool MainFrame::anyCanvasBusy() const {
+	for (GUICanvas *canvas : canvases)
+		if (canvas->isBusy()) return true;
+	return false;
 }
 
 void MainFrame::showCanvasIndex(int idx) {
@@ -1449,6 +1468,7 @@ void MainFrame::setToolIcon(int toolId, const wxBitmapBundle& icon, const char* 
 
 void MainFrame::OnLock(wxCommandEvent& event) {
 	if (toolBar->GetToolState(Tool_Lock)) {
+		cancelCanvasDrags();
 		lock();
 		setToolIcon(Tool_Lock, lockedIcon, "lock.fill");
 	} else {
@@ -1642,7 +1662,8 @@ void MainFrame::offerRecovery() {
 // Fires on the GUI thread every AUTOSAVE_INTERVAL_MS. Nothing else can be part
 // way through an edit here, so the circuit is safe to walk.
 void MainFrame::OnAutosaveTimer(wxTimerEvent& WXUNUSED(event)) {
-	if (!fileIsDirty()) return;
+	// A floating paste would be snapshotted as placed; the next tick catches up once it lands.
+	if (!fileIsDirty() || anyCanvasBusy()) return;
 	autosave();
 }
 
@@ -2000,6 +2021,7 @@ void MainFrame::PreGateDrag() {
 //JV - Make new canvas and add it to canvases and canvasBook
 //TODO - Find a way to put a tab button in correct place
 void MainFrame::OnNewTab(wxCommandEvent& event) {
+	cancelCanvasDrags();
 	int canSize = canvases.size();
 
 	if (canSize < 42) {
@@ -2019,6 +2041,7 @@ void MainFrame::OnNewTab(wxCommandEvent& event) {
 #ifdef __WXOSX__
 //macOS: Close current tab via Edit > Close Tab (Cmd+W)
 void MainFrame::OnCloseTab(wxCommandEvent& event) {
+	cancelCanvasDrags();
 	int canvasID = canvasBook->GetSelection();
 	int canSize = canvases.size();
 
@@ -2041,6 +2064,7 @@ void MainFrame::OnCloseTab(wxCommandEvent& event) {
 #else
 //JV - Handle deletetab event. Remove tab and decrement all following tabs numbers
 void MainFrame::OnDeleteTab(wxAuiNotebookEvent& event) {
+	cancelCanvasDrags();
 	int canvasID = event.GetSelection();
 	int canSize = canvases.size();
 

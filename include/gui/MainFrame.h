@@ -236,6 +236,9 @@ private:
 	threadLogic *CreateThread();
 
 	void replaceDocument(const std::function<void()> &replace);
+	void cancelCanvasDrags();
+	void quiesceEdits();
+	bool anyCanvasBusy() const;
 	void clearDocument();
 	
 

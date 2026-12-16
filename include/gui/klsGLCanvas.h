@@ -132,7 +132,7 @@ public:
 	// Editing control functions
 	void lockCanvas(void) { canvasLocked = true; }
 	void unlockCanvas(void) { canvasLocked = false; }
-	bool isLocked(void) { return canvasLocked; }
+	bool isLocked(void) const { return canvasLocked; }
 
 	// Event creation methods:
 	// Start a drag event right away, using the current mouse coordinates.
