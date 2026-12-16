@@ -200,6 +200,17 @@ unsigned long long guiGate::appearanceHash() const {
 	return h;
 }
 
+static const float STAND_IN_TEXT_HEIGHT = (float)TO_FROM_TEXT_HEIGHT * TEXT_SKIA_SCALE;
+
+static float standInTextWidth(const string &typeName) {
+	return cl::render::measuredTextWidth(typeName.c_str(), STAND_IN_TEXT_HEIGHT);
+}
+
+// Half the stand-in box: wide enough for the type name, never smaller than a small gate.
+static GLPoint2f standInHalfSize(float textWidth) {
+	return GLPoint2f(max(2.0f, 0.5f * textWidth + 0.5f), 1.5f);
+}
+
 // Base gate render: outline vertices + label lines under the gate's model
 // transform. Interactive subtypes override to add their widgets on top.
 void guiGate::drawToScene(cl::render::Scene& scene,
@@ -216,6 +227,30 @@ void guiGate::drawToScene(cl::render::Scene& scene,
 
 	Stroke s(style.gateStroke(GateKind::Generic), 1.0f);
 	s.dashed = selected && style.showSelection;
+
+	if (isStandIn()) {   // always dashed, so selection shows as the red tint labels use
+		const float textWidth = standInTextWidth(libGateName);
+		const GLPoint2f h = standInHalfSize(textWidth);
+		Stroke box = s;
+		box.dashed = true;
+		if (selected && style.showSelection) {
+			const float cc = 1.0f - (float)SELECTED_LABEL_INTENSITY;
+			box.color = Color(1.0f, cc / 4.0f, cc / 4.0f, (float)SELECTED_LABEL_INTENSITY);
+		}
+		const Point outline[] = { Point(-h.x, -h.y), Point(h.x, -h.y), Point(h.x, h.y), Point(-h.x, h.y) };
+		scene.polyline(outline, 4, box, true);
+		// Upright at 90/180 as guiTO_FROM does; the name is centred, so a pure half turn needs no shift.
+		const std::string angle = getGUIParam("angle");
+		const bool flipped = (angle == "180" || angle == "90");
+		if (flipped) {
+			Transform r;
+			r.a = -1.0f; r.b = 0.0f; r.c = 0.0f; r.d = -1.0f; r.e = 0.0f; r.f = 0.0f;
+			scene.pushTransform(r);
+		}
+		const float textTop = 0.5f * cl::render::measuredTextHeight(STAND_IN_TEXT_HEIGHT);
+		scene.text(Point(-0.5f * textWidth, textTop), libGateName.c_str(), STAND_IN_TEXT_HEIGHT, box.color);
+		if (flipped) scene.popTransform();
+	}
 
 	if (!vertices.empty()) {
 		std::vector<Point> pts;
@@ -399,6 +434,14 @@ void guiGate::calcBBox( void ) {
 	modelDrawBBox.reset();
 	accumulate( false, modelDrawBBox, false );
 	accumulate( true, modelDrawBBox, false );
+
+	if (isStandIn()) {   // no library geometry at all, so the stand-in box is both the body and the picture
+		const GLPoint2f h = standInHalfSize(standInTextWidth(libGateName));
+		for (klsBBox *box : { &modelBBox, &modelDrawBBox }) {
+			box->addPoint(GLPoint2f(-h.x, -h.y));
+			box->addPoint(h);
+		}
+	}
 
 	// Where each caption turns about. A caption stays upright while the gate
 	// rotates, so it needs a fixed point to pivot on; the centre of its own

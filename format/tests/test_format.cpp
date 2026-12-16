@@ -88,6 +88,25 @@ TEST_CASE("CircuitFile round-trips through the v3 format") {
 	CHECK(writeCircuitFile(back) == text);      // and the text is stable
 }
 
+TEST_CASE("A gate type no library defines round-trips with its params untouched") {
+	CircuitFile cf;
+	Page pg;
+	pg.index = 0;
+	GateInstance mystery;
+	mystery.uuid = "7";
+	mystery.libName = "ZZ_NOT_IN_ANY_LIBRARY";
+	mystery.at = { 3, -2 };
+	mystery.angle = 270;
+	mystery.params = { { "WIDGET_MODE", "fast" }, { "LABEL_TEXT", "kept as written" } };
+	pg.gates.push_back(mystery);
+	cf.pages.push_back(pg);
+
+	const std::string text = writeCircuitFile(cf);
+	const CircuitFile back = readCircuitFile(text);
+	CHECK(back == cf);
+	CHECK(writeCircuitFile(back) == text);
+}
+
 TEST_CASE("A param value with special characters round-trips through the file") {
 	CircuitFile cf;
 	Page pg;

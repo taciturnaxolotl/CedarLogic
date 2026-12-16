@@ -109,6 +109,9 @@ public:
 		return libGateName;
 	};
 
+	// A type the loaded library lacks: kept so the file round-trips, drawn as a labelled box so it can be picked.
+	bool isStandIn() const { return libName.empty(); }
+
 	string getLogicType();
 	string getGUIType();
 	
