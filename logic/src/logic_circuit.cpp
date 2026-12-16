@@ -68,7 +68,9 @@ void Circuit::stepOnlyGates(){
 		// in between leaves its id behind. Skip it. Indexing gateList instead
 		// would invent a null gate and call a method on it, which is the crash
 		// this loop used to produce.
-		if( GATE_PTR gate = getGate( *updateGate ) ) {
+		// Polled gates already run every step; a second run would double their timing.
+		GATE_PTR gate = getGate( *updateGate );
+		if( gate && !polledGates.count( *updateGate ) ) {
 			gate->updateGate( *updateGate, this );
 		}
 		updateGate++;
@@ -78,8 +80,17 @@ void Circuit::stepOnlyGates(){
 //End of Edit*****************************
 
 
+// Events past this per step stay queued for the next one; never drop them.
+static const int MAX_EVENTS_PER_STEP = 10000;
+
+// A circuit that has not settled by then is oscillating; it simulates on from there.
+static const int MAX_SETTLE_WAVES = 1000;
+
 void Circuit::step(ID_SET< IDType > *changedWires)
 {
+	ID_SET< IDType > settledWires;
+	if (systemTime == 0) settledWires = settle();
+
 	// NOTE: Should activate the polled gates here:
 	// Basically just loop through the things in polledGates and call updateGate() on them.
 	ID_SET< IDType >::iterator gateToPoll = polledGates.begin();
@@ -93,13 +104,47 @@ void Circuit::step(ID_SET< IDType > *changedWires)
 
 	stepOnlyGates();
 
+	applyEvents(systemTime, changedWires);
+
+	// Update all of the gates and retrieve the events from them:
+	for (IDType gateID : resolveWires(changedWires)) {
+		// Gathered from the wires' output lists, which are not always pruned
+		// when a gate goes away. Same hazard as stepOnlyGates.
+		if (GATE_PTR gate = getGate(gateID)) gate->updateGate(gateID, this);
+	}
+	changedWires->insert(settledWires.begin(), settledWires.end());
+
+	// Increment the system timer, because this timestep is complete:
+	systemTime++;
+}
+
+// Settle a fresh circuit in zero-time waves with edge history held, so startup transients are never edges.
+ID_SET< IDType > Circuit::settle()
+{
+	ID_SET< IDType > settledWires;
+	for (int wave = 0; wave < MAX_SETTLE_WAVES; wave++) {
+		ID_SET< IDType > waveWires;
+		applyEvents(TIME_NONE, &waveWires);
+		ID_SET< IDType > gates = resolveWires(&waveWires);
+		gates.insert(gateUpdateList.begin(), gateUpdateList.end());
+		gateUpdateList.clear();
+		settledWires.insert(waveWires.begin(), waveWires.end());
+		if (gates.empty() && eventQueue.empty()) break;
+
+		for (IDType gateID : gates) {
+			if (polledGates.count(gateID)) continue;
+			if (GATE_PTR gate = getGate(gateID)) gate->updateGateHoldingEdges(gateID, this);
+		}
+	}
+	return settledWires;
+}
+
+void Circuit::applyEvents(TimeType until, ID_SET< IDType > *changedWires)
+{
 	int processedEvents = 0;
-	static const int MAX_EVENTS_PER_STEP = 10000;
-	Event myEvent;
-	if (!eventQueue.empty()) myEvent = eventQueue.top();
-	while (!eventQueue.empty() && (myEvent.eventTime <= systemTime)
+	while (!eventQueue.empty() && eventQueue.top().eventTime <= until
 	       && processedEvents < MAX_EVENTS_PER_STEP) {
-		// Pop the event off of the event queue:
+		Event myEvent = eventQueue.top();
 		eventQueue.pop();
 
 		// If the event is a junction event, handle it as a junction:
@@ -129,79 +174,46 @@ void Circuit::step(ID_SET< IDType > *changedWires)
 			}
 		}
 
-		// Look at the next thing in the list:
-		if (!eventQueue.empty()) myEvent = eventQueue.top();
-
 		processedEvents++;
 	}
+}
 
-	// Events past the cap stay queued for the next step; never drop them.
-
+ID_SET< IDType > Circuit::resolveWires(ID_SET< IDType > *changedWires)
+{
 	// Insert the wires that have been disconnected (or were part of a junction that changed) within
 	// the last call to step() so that they will be properly updated:
 	changedWires->insert(wireUpdateList.begin(), wireUpdateList.end());
 	wireUpdateList.clear();	// Empty the wireUpdateList, since we are handling the updates.
 
-
 	// Calculate the new wire states, and make a list of affected gates:
 	ID_SET< IDType > changedGates;
-	vector< IDType > affectedGates;
 
 	// This keeps track of wires that share junctions that have already
 	// calculated their state:
 	ID_SET< IDType > doneWires;
-	ID_SET< IDType >::iterator chgWireIterator = changedWires->begin();
-	while (chgWireIterator != changedWires->end()) {
+	for (IDType wireID : *changedWires) {
 		// These ids arrive from the event queue and from junction groups, and
 		// either can name a wire that has since been deleted.
-		WIRE_PTR myWire = getWire(*chgWireIterator);
-		if (myWire == nullptr) { chgWireIterator++; continue; }
+		WIRE_PTR myWire = getWire(wireID);
+		if (myWire == nullptr) continue;
 
 		// Calculate the new state of a wire:
 		// (Note: It sends the group of attached wires to the Wire::calculateState() method.
-		if (doneWires.find(*chgWireIterator) == doneWires.end()) {
-			set< IDType > wireGroupIDs = getJunctionGroupIDs(*chgWireIterator);
+		if (doneWires.find(wireID) == doneWires.end()) {
+			set< IDType > wireGroupIDs = getJunctionGroupIDs(wireID);
 			set< WIRE_PTR > wireGroup = getJunctionGroup(&wireGroupIDs);
 			StateType juncState = myWire->calculateState(wireGroup);
 
-			set< WIRE_PTR >::iterator wgWire = wireGroup.begin();
-			while (wgWire != wireGroup.end()) {
-				(*wgWire)->forceState(juncState);
-				wgWire++;
-			}
+			for (const WIRE_PTR &groupWire : wireGroup) groupWire->forceState(juncState);
 
 			doneWires.insert(wireGroupIDs.begin(), wireGroupIDs.end());
 		}
 
 		// Add this wire's gates to the overall gate list:
-		affectedGates = myWire->getOutputGates();
+		vector< IDType > affectedGates = myWire->getOutputGates();
 		changedGates.insert(affectedGates.begin(), affectedGates.end());
-		// NOTE: Aparently MSVCC doesn't like this last *STL standard and legal* line
-		// of code.
-
-		// Move on to the next wire in the list:
-		chgWireIterator++;
 	}
-
-	// Update the gate's states and post the events from the gates:
-	ID_SET< IDType >::iterator changedGatesIterator = changedGates.begin();
-
-
-	// Update all of the gates and retrieve the events from them:
-	while (changedGatesIterator != changedGates.end()) {
-		// Gathered from the wires' output lists, which are not always pruned
-		// when a gate goes away. Same hazard as stepOnlyGates.
-		GATE_PTR myGate = getGate(*changedGatesIterator);
-		if (myGate == nullptr) { changedGatesIterator++; continue; }
-
-		myGate->updateGate(*changedGatesIterator, this);
-
-		changedGatesIterator++;
-	}
-
-	// Increment the system timer, because this timestep is complete:
-	systemTime++;
-
+	return changedGates;
 }
 
 IDType Circuit::newGate(const string &type, IDType gateID ) {

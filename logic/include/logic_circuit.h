@@ -180,6 +180,15 @@ protected:
 	JUNC_PTR getJunction(IDType theJunc) const;
 
 private:
+	// Bring a freshly built circuit to its static values without any edges, returning the wires it changed.
+	ID_SET< IDType > settle();
+
+	// Apply queued events stamped at or before `until` (up to the per-step cap), noting the wires they touch.
+	void applyEvents( TimeType until, ID_SET< IDType > *changedWires );
+
+	// Resolve the changed wires (and pending wire updates) and return the gates that read them.
+	ID_SET< IDType > resolveWires( ID_SET< IDType > *changedWires );
+
 	// All the gates in the circuit, and the ID counter:
 	ID_MAP< IDType, GATE_PTR > gateList;
 	IDType gateIDCount;

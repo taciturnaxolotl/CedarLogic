@@ -379,6 +379,138 @@ TEST_CASE("a new polled gate runs once on its first step") {
 		c.connectGateOutput(pulse, "OUT_0", w);
 		CHECK(trace(w) == "111000");
 	}
+	// An input makes it one of the gates the first step's settling re-evaluates.
+	SUBCASE("CLOCK with a wired enable") {
+		IDType clk = c.newGate("CLOCK"), w = c.newWire(), en = makeDriver(c, 1), wEn = c.newWire();
+		c.setGateParameter(clk, "HALF_CYCLE", "3");
+		c.setGateOutputParameter(clk, "CLK", "E_INPUT", "ENABLE_0");
+		c.connectGateOutput(en, "OUT_0", wEn);
+		c.connectGateInput(clk, "ENABLE_0", wEn);
+		c.connectGateOutput(clk, "CLK", w);
+		CHECK(trace(w) == "111000");
+	}	// Wiring a running CLOCK queues it for an update, which ran it a second time that step.
+	SUBCASE("CLOCK wired mid-run") {
+		IDType clk = c.newGate("CLOCK"), w = c.newWire(), en = makeDriver(c, 1), wEn = c.newWire();
+		c.setGateParameter(clk, "HALF_CYCLE", "3");
+		c.connectGateOutput(clk, "CLK", w);
+		c.connectGateOutput(en, "OUT_0", wEn);
+		std::string seen = trace(w);
+		c.setGateOutputParameter(clk, "CLK", "E_INPUT", "ENABLE_0");
+		c.connectGateInput(clk, "ENABLE_0", wEn);
+		seen += trace(w);
+		CHECK(seen == "111000111000");
+	}
+	SUBCASE("PULSE with a wired enable") {
+		IDType pulse = c.newGate("PULSE"), w = c.newWire(), en = makeDriver(c, 1), wEn = c.newWire();
+		c.setGateParameter(pulse, "PULSE", "3");
+		c.setGateOutputParameter(pulse, "OUT_0", "E_INPUT", "ENABLE_0");
+		c.connectGateOutput(en, "OUT_0", wEn);
+		c.connectGateInput(pulse, "ENABLE_0", wEn);
+		c.connectGateOutput(pulse, "OUT_0", w);
+		CHECK(trace(w) == "111000");
+	}
+}
+
+// GND -> NOT -> 1-bit DECODER, whose OUT_1 is a clock that is high once the
+// circuit has settled. On the way there it goes Z, 0, 1, as the decoder first
+// runs with its input floating; that last rise was taken as a clock edge.
+struct DerivedClock {
+	Circuit c;
+	IDType gnd = makeDriver(c, 0), clock = c.newWire();
+	DerivedClock() {
+		IDType inv = c.newGate("BUFFER"), dec = c.newGate("DECODER");
+		c.setGateParameter(inv, "INPUT_BITS", "1");
+		c.setGateOutputParameter(inv, "OUT_0", "INVERTED", "TRUE");
+		c.setGateParameter(dec, "INPUT_BITS", "1");
+		IDType a = c.newWire(), b = c.newWire();
+		c.connectGateOutput(gnd, "OUT_0", a);
+		c.connectGateInput(inv, "IN_0", a);
+		c.connectGateOutput(inv, "OUT_0", b);
+		c.connectGateInput(dec, "IN_0", b);
+		c.connectGateOutput(dec, "OUT_1", clock);
+	}
+	IDType drive(int v) {
+		IDType d = makeDriver(c, v), w = c.newWire();
+		c.connectGateOutput(d, "OUT_0", w);
+		return w;
+	}
+};
+
+TEST_CASE("a clock derived from constants does not clock a counter at load") {
+	DerivedClock d;
+	IDType reg = d.c.newGate("REGISTER");
+	d.c.setGateParameter(reg, "INPUT_BITS", "4");
+	d.c.setGateParameter(reg, "MAX_COUNT", "15");
+	d.c.setGateParameter(reg, "CURRENT_VALUE", "5");
+	d.c.connectGateInput(reg, "count_enable", d.drive(1));
+	d.c.connectGateInput(reg, "clock", d.clock);
+	stepN(d.c, 10);
+	CHECK(d.c.getWireState(d.clock) == ONE);
+	CHECK(d.c.getGateParameter(reg, "CURRENT_VALUE") == "5");
+
+	// A real edge straight after the settling step still counts.
+	d.c.setGateParameter(d.gnd, "OUTPUT_NUM", "1");
+	stepN(d.c, 3);
+	REQUIRE(d.c.getWireState(d.clock) == ZERO);
+	d.c.setGateParameter(d.gnd, "OUTPUT_NUM", "0");
+	stepN(d.c, 3);
+	CHECK(d.c.getGateParameter(reg, "CURRENT_VALUE") == "6");
+}
+
+TEST_CASE("a clock derived from constants does not write a RAM at load") {
+	DerivedClock d;
+	IDType ram = d.c.newGate("RAM");
+	d.c.setGateParameter(ram, "ADDRESS_BITS", "1");
+	d.c.setGateParameter(ram, "DATA_BITS", "1");
+	d.c.connectGateInput(ram, "write_enable", d.drive(1));
+	d.c.connectGateInput(ram, "ADDRESS_0", d.drive(0));
+	d.c.connectGateInput(ram, "DATA_IN_0", d.drive(1));
+	d.c.connectGateInput(ram, "write_clock", d.clock);
+	stepN(d.c, 10);
+	REQUIRE(d.c.getWireState(d.clock) == ONE);
+	CHECK(d.c.getGateParameter(ram, "Address:0") == "0");
+
+	d.c.setGateParameter(d.gnd, "OUTPUT_NUM", "1");
+	stepN(d.c, 3);
+	d.c.setGateParameter(d.gnd, "OUTPUT_NUM", "0");
+	stepN(d.c, 3);
+	CHECK(d.c.getGateParameter(ram, "Address:0") == "1");
+}
+
+// A JKFF whose Q drives its own asynchronous clear and nQ its set never settles,
+// so settling stops at its wave cap and hands the flip-flop to normal stepping,
+// where it toggles once per gate delay.
+TEST_CASE("a circuit that never settles still steps and oscillates at its own rate") {
+	auto trace = [](int delay) {
+		Circuit c;
+		IDType jk = c.newGate("JKFF"), q = c.newWire(), nq = c.newWire();
+		c.setGateParameter(jk, "DEFAULT_DELAY", std::to_string(delay));
+		c.connectGateOutput(jk, "Q", q);
+		c.connectGateOutput(jk, "nQ", nq);
+		c.connectGateInput(jk, "clear", q);
+		c.connectGateInput(jk, "set", nq);
+		std::string seen;
+		for (int i = 0; i < 12; i++) {
+			stepN(c, 1);
+			seen += c.getWireState(q) == ONE ? '1' : '0';
+		}
+		return seen;
+	};
+	CHECK(trace(1) == "010101010101");
+	CHECK(trace(2) == "001100110011");
+}
+
+// Settling must not stand in for an asynchronous control: one asserted by the
+// constants still acts at load.
+TEST_CASE("an asynchronous clear from constants applies at load") {
+	DerivedClock d;
+	IDType reg = d.c.newGate("REGISTER");
+	d.c.setGateParameter(reg, "INPUT_BITS", "4");
+	d.c.setGateParameter(reg, "CURRENT_VALUE", "5");
+	d.c.setGateParameter(reg, "SYNC_CLEAR", "false");
+	d.c.connectGateInput(reg, "clear", d.clock);
+	stepN(d.c, 3);
+	CHECK(d.c.getGateParameter(reg, "CURRENT_VALUE") == "0");
 }
 
 // MAX_COUNT returned false from setParameter, so the carry was not recomputed.

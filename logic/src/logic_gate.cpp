@@ -117,18 +117,31 @@ void Gate::updateGate( IDType myID, Circuit * theCircuit )
 	}
 		
 
-	// Remember edge-triggered inputs; only a driven level counts, or a load would see a false edge.
-	ID_SET< string >::iterator eInputs = edgeTriggeredInputs.begin();
-	while( eInputs != edgeTriggeredInputs.end() ) {
-		StateType now = getInputState( *eInputs );
-		if( now == ONE || now == ZERO ) edgeTriggeredLastState[ *eInputs ] = now;
-		eInputs++;
-	}
+	rememberEdgeLevels();
 	
 	// Invalidate the circuit pointer, because we are done with it:
 	ourCircuit = NULL;
 	
 	return;
+}
+
+
+// As updateGate, but with the edge history first taken at the current levels, so no input change is an edge.
+void Gate::updateGateHoldingEdges( IDType myID, Circuit * theCircuit )
+{
+	ourCircuit = theCircuit;
+	rememberEdgeLevels();
+	updateGate( myID, theCircuit );
+}
+
+
+// Remember edge-triggered inputs; only a driven level counts, or a load would see a false edge.
+void Gate::rememberEdgeLevels()
+{
+	for( const string &input : edgeTriggeredInputs ) {
+		StateType now = getInputState( input );
+		if( now == ONE || now == ZERO ) edgeTriggeredLastState[ input ] = now;
+	}
 }
 
 

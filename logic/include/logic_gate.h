@@ -61,6 +61,9 @@ public:
 	// Update the gate's outputs:
 	void updateGate( IDType myID, Circuit * theCircuit );
 
+	// Update the gate's outputs without letting any input change count as an edge:
+	void updateGateHoldingEdges( IDType myID, Circuit * theCircuit );
+
 	// Resend the last event to a (probably newly connected) wire:	
 	void resendLastEvent( IDType myID, string outputID, Circuit * theCircuit );
 
@@ -267,6 +270,7 @@ protected:
 	// Edge-triggered inputs and state data for them:
 	ID_SET< string > edgeTriggeredInputs;
 	ID_MAP< string, StateType > edgeTriggeredLastState;
+	void rememberEdgeLevels();
 	
 	// A temporary pointer to the Circuit object, used for getting wire states, time info,
 	// and for sending events from gate outputs:
