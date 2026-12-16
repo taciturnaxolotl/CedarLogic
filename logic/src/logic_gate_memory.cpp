@@ -5,14 +5,101 @@
 #include <cassert>
 #include <cmath>
 #include <cctype>
+#include <cstdint>
+#include <vector>
 using namespace std;
 #include "logic_gate.h"
 #include "logic_circuit.h"
 
-//for the ram gate **** by Joshua Lansford**********
-#define DATA_RECORD_HEX 0x00
-#define END_OF_FILE_HEX 0x01
-//*************************************************
+namespace {
+
+enum IntelHexRecordType {
+	DATA_RECORD = 0x00,
+	END_OF_FILE = 0x01,
+	EXTENDED_SEGMENT_ADDRESS = 0x02,
+	START_SEGMENT_ADDRESS = 0x03,
+	EXTENDED_LINEAR_ADDRESS = 0x04,
+	START_LINEAR_ADDRESS = 0x05
+};
+
+struct HexRecord {
+	uint8_t type;
+	uint16_t offset;
+	vector< uint8_t > data;
+};
+
+// Decodes ":LLAAAATT<data>CC", rejecting bad digits, length, checksum, type or address-record shape.
+bool decodeHexRecord( const string &line, HexRecord &record ) {
+	if( line.size() < 11 || line[0] != ':' || line.size() % 2 == 0 ) return false;
+	vector< uint8_t > bytes;
+	uint8_t sum = 0;
+	for( size_t i = 1; i < line.size(); i += 2 ) {
+		if( !isxdigit( (unsigned char)line[i] ) || !isxdigit( (unsigned char)line[i + 1] ) ) return false;
+		bytes.push_back( (uint8_t)stoul( line.substr( i, 2 ), nullptr, 16 ) );
+		sum += bytes.back();
+	}
+	if( sum != 0 || bytes.size() != bytes[0] + 5u ) return false;
+	record.type = bytes[3];
+	record.offset = (uint16_t)( ( bytes[1] << 8 ) | bytes[2] );
+	record.data.assign( bytes.begin() + 4, bytes.end() - 1 );
+
+	static const size_t payloadLength[] = { 0, 0, 2, 4, 2, 4 };
+	if( record.type > START_LINEAR_ADDRESS ) return false;
+	return record.type == DATA_RECORD || ( record.offset == 0 && record.data.size() == payloadLength[ record.type ] );
+}
+
+// Parses a whole Intel HEX file into image; false (with a reason) unless it is valid and ends in an EOF record.
+bool parseIntelHex( istream &in, map< unsigned long, unsigned long > &image, string &error ) {
+	bool segmented = false;
+	uint32_t base = 0;
+	bool sawEndOfFile = false;
+	string line;
+	HexRecord record;
+	for( int lineNum = 1; getline( in, line ); ++lineNum ) {
+		line.erase( 0, line.find_first_not_of( " \t\r" ) );
+		line.erase( line.find_last_not_of( " \t\r" ) + 1 );
+		if( line.empty() ) continue;
+
+		ostringstream where;
+		where << "line " << lineNum << ": ";
+		if( sawEndOfFile ) {
+			error = where.str() + "content after end-of-file record";
+			return false;
+		}
+		if( !decodeHexRecord( line, record ) ) {
+			error = where.str() + "invalid record";
+			return false;
+		}
+		switch( record.type ) {
+		case DATA_RECORD:
+			for( uint32_t i = 0; i < record.data.size(); ++i ) {
+				// Segment addresses wrap within their 64K window; linear ones wrap at 4G.
+				uint32_t address = segmented ? base + (uint16_t)( record.offset + i ) : base + record.offset + i;
+				image[ address ] = record.data[i];
+			}
+			break;
+		case END_OF_FILE:
+			sawEndOfFile = true;
+			break;
+		case EXTENDED_SEGMENT_ADDRESS:
+		case EXTENDED_LINEAR_ADDRESS:
+			segmented = record.type == EXTENDED_SEGMENT_ADDRESS;
+			base = (uint32_t)( ( record.data[0] << 8 ) | record.data[1] ) << ( segmented ? 4 : 16 );
+			break;
+		default:
+			// An execution start address says nothing about memory contents.
+			break;
+		}
+	}
+	if( in.bad() ) {
+		error = "read error";
+		return false;
+	}
+	if( !sawEndOfFile ) error = "missing end-of-file record";
+	return sawEndOfFile;
+}
+
+} // namespace
 
 // ******************************** RAM GATE ***********************************
 
@@ -308,88 +395,20 @@ void Gate_RAM::inputMemoryFile( string fName ) {
 //also load Intel Hex files.  This is a format
 //which is exported by the zad assembler.
 void Gate_RAM::inputMemoryFileFromIntelHex( string fName ){
-	ifstream fin( fName.c_str(), ios::in );
-	
-	bool endOfFile = false;
-	char temp = '0';
-	int byteCount = 0;
-	int nextByte = 0;
-	int addressPointer = 0;
-	int recordType = 0;
-	
-	if( fin ){
-		//check to make sure the file actually exists before
-		//we blow our last data
-		memory.clear();
-		flushGuiMemory = true;
-	}else{
-		//TODO: This needs to be able to become visible to the
-		//user somehow.  An idea would be to make an error property
-		//that gets displayed in an allert box when it changes.
-		cout << "Error reading file.  Empty or non-existant?" << endl;
+	ifstream fin( fName.c_str() );
+	if( !fin ){
+		WARNING("Gate_RAM::inputMemoryFileFromIntelHex() - Couldn't open the memory file for reading.");
+		return;
 	}
-	
-	while( !endOfFile && fin ){
-		//here we will process a record
-		//first we make sure that the first character is a ":"
-		fin >> temp;
-		if( temp == ':' ){
-			byteCount = readInHex( &fin, 2 );
-			addressPointer = readInHex( &fin, 4 );
-			recordType = readInHex( &fin, 2 );
-			
-			switch( recordType ){
-				case DATA_RECORD_HEX:
-					for( int byteNum = 0; byteNum < byteCount; ++byteNum ){
-						nextByte = readInHex( &fin, 2 );
-						memory[ addressPointer + byteNum ] = nextByte;
-					}
-				
-					break;
-				case END_OF_FILE_HEX:
-					endOfFile = true;
-					break;
-				default:
-					//TODO: cout doesn't cut the cheeze
-					cout << "Unexpected record type: " << recordType << endl;
-					endOfFile = true;
-					break;
-			}
-			
-			//dump checksum
-			readInHex( &fin, 2 );
-		}else{
-			//TODO: cout doesn't cut the cheeze
-			cout << "Error reading file: Expected ':'" << endl;
-			endOfFile = true;
-		}
-	}
-	
-	fin.close();
-}
 
-//helper function that allows reading in hex files
-int Gate_RAM::readInHex( ifstream* fin, int numChars ){
-	int result = 0;
-	char nextChar = '0';
-	int charValue = 0;
-	for( int i = 0; i < numChars; ++i ){
-		(*fin) >> nextChar;
-		if( nextChar >= '0' && nextChar <= '9' ){
-			charValue = nextChar - '0';
-		}else if( nextChar >= 'A' && nextChar <= 'F' ){
-			charValue = nextChar - 'A' + 10;
-		}else if( nextChar >= 'a' && nextChar <= 'f' ){
-			charValue = nextChar - 'a' + 10;
-		}else{
-			//TODO: cout doesn't cut the cheeze
-			cout << "non hex character in stream: " << nextChar << endl;
-			charValue = 0;
-		}
-		result <<= 4;
-		result |= charValue;
+	map< unsigned long, unsigned long > image;
+	string error;
+	if( !parseIntelHex( fin, image, error ) ){
+		WARNING("Gate_RAM::inputMemoryFileFromIntelHex() - " << error);
+		return;
 	}
-	return result;
+	memory.swap( image );
+	flushGuiMemory = true;
 }
 	
 //End of edit**************************************

@@ -11,6 +11,7 @@
 #include "logic_values.h"
 #include <string>
 #include <fstream>
+#include <cstdio>
 
 namespace {
 
@@ -1449,4 +1450,74 @@ TEST_CASE("RAM reads do not create memory entries") {
 		CHECK(c.getGateParameter(ram, "Address:" + std::to_string(a)) == "0");
 	}
 	CHECK(c.words(ram) == 0);
+}
+
+namespace {
+// Load `hex` into a fresh 8-bit RAM whose address 0 already holds 5, and return the RAM.
+IDType loadIntelHex(Circuit &c, const std::string &hex) {
+	IDType ram = c.newGate("RAM");
+	c.setGateParameter(ram, "ADDRESS_BITS", "17");
+	c.setGateParameter(ram, "DATA_BITS", "8");
+	c.setGateParameter(ram, "Address:0", "5");
+	const char *path = "intel_hex_test.hex";
+	{ std::ofstream(path) << hex; }
+	c.setGateParameter(ram, "READ_FILE", path);
+	std::remove(path);
+	return ram;
+}
+} // namespace
+
+// The importer ignored checksums, stopped at any record but data/EOF after
+// clearing memory, and read garbage digits from truncated records.
+TEST_CASE("Intel HEX import validates the whole file before loading") {
+	Circuit c;
+	SUBCASE("data records load, CRLF and blank lines tolerated") {
+		IDType ram = loadIntelHex(c, ":02000200ABCD84\r\n\r\n:00000001FF\r\n");
+		CHECK(c.getGateParameter(ram, "Address:0") == "0");
+		CHECK(c.getGateParameter(ram, "Address:2") == "171");
+		CHECK(c.getGateParameter(ram, "Address:3") == "205");
+	}
+	SUBCASE("extended linear address offsets later data") {
+		IDType ram = loadIntelHex(c, ":020000040000FA\n:01000000AB54\n:020000040001F9\n:01000100CD31\n:00000001FF\n");
+		CHECK(c.getGateParameter(ram, "Address:0") == "171");
+		CHECK(c.getGateParameter(ram, "Address:65537") == "205");
+	}
+	SUBCASE("extended segment address offsets later data") {
+		IDType ram = loadIntelHex(c, ":020000021000EC\n:01000000AB54\n:00000001FF\n");
+		CHECK(c.getGateParameter(ram, "Address:65536") == "171");
+	}
+	SUBCASE("segment offsets wrap within the 64K segment") {
+		IDType ram = loadIntelHex(c, ":020000021000EC\n:02FFFF00ABCD88\n:00000001FF\n");
+		CHECK(c.getGateParameter(ram, "Address:131071") == "171");
+		CHECK(c.getGateParameter(ram, "Address:65536") == "205");
+		CHECK(c.getGateParameter(ram, "Address:131072") == "0");
+	}
+	SUBCASE("linear addresses wrap at 4G") {
+		IDType ram = loadIntelHex(c, ":02000004FFFFFC\n:02FFFF00ABCD88\n:00000001FF\n");
+		CHECK(c.getGateParameter(ram, "Address:4294967295") == "171");
+		CHECK(c.getGateParameter(ram, "Address:0") == "205");
+		CHECK(c.getGateParameter(ram, "Address:4294967296") == "0");
+	}
+	SUBCASE("start address records are ignored") {
+		IDType ram = loadIntelHex(c, ":0400000500001234B1\n:01000000AB54\n:00000001FF\n");
+		CHECK(c.getGateParameter(ram, "Address:0") == "171");
+	}
+	auto rejected = [&](const std::string &hex) {
+		IDType ram = loadIntelHex(c, hex);
+		return c.getGateParameter(ram, "Address:0") == "5" && c.getGateParameter(ram, "Address:1") == "0";
+	};
+	SUBCASE("bad checksum") { CHECK(rejected(":01000000AB00\n:00000001FF\n")); }
+	SUBCASE("truncated record") { CHECK(rejected(":02000000A\n:00000001FF\n")); }
+	SUBCASE("file ends inside a record") { CHECK(rejected(":02000000A")); }
+	SUBCASE("non-hex digit") { CHECK(rejected(":01000000AG54\n:00000001FF\n")); }
+	SUBCASE("length disagrees with data") { CHECK(rejected(":02000000AB53\n:00000001FF\n")); }
+	SUBCASE("missing EOF record") { CHECK(rejected(":02000000ABCD86\n")); }
+	SUBCASE("error after valid data commits nothing") { CHECK(rejected(":02000000ABCD86\n:01000000AB00\n:00000001FF\n")); }
+	SUBCASE("unsupported record type") { CHECK(rejected(":02000000ABCD86\n:00000006FA\n:00000001FF\n")); }
+	SUBCASE("missing colon") { CHECK(rejected("01000000AB54\n:00000001FF\n")); }
+	SUBCASE("EOF record with payload") { CHECK(rejected(":0100000100FE\n")); }
+	SUBCASE("start address record without address") { CHECK(rejected(":00000003FD\n:00000001FF\n")); }
+	SUBCASE("extended address with nonzero offset") { CHECK(rejected(":020001040001F8\n:00000001FF\n")); }
+	SUBCASE("records after EOF") { CHECK(rejected(":00000001FF\n:01000000AB00\n")); }
+	SUBCASE("duplicate EOF") { CHECK(rejected(":00000001FF\n:00000001FF\n")); }
 }

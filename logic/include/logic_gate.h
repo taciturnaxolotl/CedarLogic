@@ -670,9 +670,6 @@ public:
 //also load Intel Hex files.  This is a format
 //which is exported by the zad assembler.
 	void inputMemoryFileFromIntelHex( string fName );
-	
-	//a helper function
-	int readInHex( ifstream* fin, int numChars );
 //End of edit**************************************
 
 protected:
