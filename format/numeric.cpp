@@ -1,18 +1,51 @@
 #include "numeric.hpp"
 
-#include <cerrno>
-#include <cstdlib>
+#include <cmath>
+#include <limits>
+#include <locale>
+#include <sstream>
 #include <stdexcept>
 
 namespace cl {
 
 namespace {
 
-// Everything after the number must be whitespace, or the text is not a number.
-bool onlySpaceLeft(const char *p) {
-	for (; *p; ++p)
-		if (*p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') return false;
-	return true;
+const char kSpace[] = " \t\r\n";
+
+std::string trimmed(const std::string &text) {
+	const size_t first = text.find_first_not_of(kSpace);
+	if (first == std::string::npos) return {};
+	return text.substr(first, text.find_last_not_of(kSpace) - first + 1);
+}
+
+// [+-]d[.d][(e|E)[+-]d] checked by hand, since libraries disagree on hex, nan, and inf.
+bool isDecimal(const std::string &s, bool allowFraction) {
+	size_t i = 0;
+	auto sign = [&] { if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i; };
+	auto digits = [&] {
+		const size_t from = i;
+		while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+		return i - from;
+	};
+	sign();
+	size_t mantissa = digits();
+	if (allowFraction && i < s.size() && s[i] == '.') {
+		++i;
+		mantissa += digits();
+	}
+	if (allowFraction && mantissa && i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+		++i;
+		sign();
+		if (!digits()) return false;
+	}
+	return mantissa && i == s.size();
+}
+
+// Classic locale because the writers always emit '.'.
+template <class T> bool convert(const std::string &s, T &value) {
+	std::istringstream in(s);
+	in.imbue(std::locale::classic());
+	return static_cast<bool>(in >> value);
 }
 
 [[noreturn]] void bad(const std::string &text, const std::string &what, const char *why) {
@@ -31,21 +64,26 @@ void requireId(const std::string &text, const std::string &what, bool allowEmpty
 		if (c < '0' || c > '9') bad(text, what, "identifier is not a decimal integer");
 }
 
+bool inRange(double v) {
+	return std::isfinite(v) && (v == 0 || std::abs(v) >= std::numeric_limits<double>::min());
+}
+
 double parseDouble(const std::string &text, const std::string &what) {
-	errno = 0;
-	char *end = nullptr;
-	const double v = std::strtod(text.c_str(), &end);
-	if (end == text.c_str() || !onlySpaceLeft(end)) bad(text, what, "malformed number");
-	if (errno == ERANGE) bad(text, what, "number out of range");
+	const std::string s = trimmed(text);
+	if (!isDecimal(s, true)) bad(text, what, "malformed number");
+	double v = 0;
+	// Libraries disagree on reporting range errors, so the rule is ours, including underflow to 0.
+	const bool nonzero = s.find_first_of("123456789") < s.find_first_of("eE");
+	if (!convert(s, v) || !inRange(v) || (nonzero && v == 0))
+		bad(text, what, "number out of range");
 	return v;
 }
 
 long parseLong(const std::string &text, const std::string &what) {
-	errno = 0;
-	char *end = nullptr;
-	const long v = std::strtol(text.c_str(), &end, 10);
-	if (end == text.c_str() || !onlySpaceLeft(end)) bad(text, what, "malformed integer");
-	if (errno == ERANGE) bad(text, what, "integer out of range");
+	const std::string s = trimmed(text);
+	if (!isDecimal(s, false)) bad(text, what, "malformed integer");
+	long v = 0;
+	if (!convert(s, v)) bad(text, what, "integer out of range");
 	return v;
 }
 

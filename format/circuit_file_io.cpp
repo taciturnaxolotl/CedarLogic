@@ -11,8 +11,9 @@ namespace cl {
 // ---------------------------------------------------------------- write ------
 
 // Format a number as a bare symbol: integral values without a decimal point,
-// others with enough precision to round-trip typical coordinates.
+// others with enough precision to round-trip typical coordinates. Refuses what the reader would.
 static SNode num(double v) {
+	if (!inRange(v)) throw std::runtime_error("circuit file: cannot write out-of-range number");
 	if (v == std::floor(v) && std::abs(v) < 1e15) {
 		std::ostringstream o;
 		o << static_cast<long long>(v);

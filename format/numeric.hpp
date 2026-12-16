@@ -28,6 +28,9 @@ void requireId(const std::string &text, const std::string &what, bool allowEmpty
 double parseDouble(const std::string &text, const std::string &what);
 long parseLong(const std::string &text, const std::string &what);
 
+// Whether a double can be written and read back: finite, and 0 or normal (not subnormal).
+bool inRange(double v);
+
 // The nesting limit both parsers enforce. A well-formed document reaches 5
 // levels in v3 and 7 in v1/v2, and neither grows with circuit size: gates,
 // pages, and wire segments widen a level, they never add one. The cap exists

@@ -559,12 +559,15 @@ Numbers are written as bare symbols:
   symbol characters, so these read back fine.
 - 10 significant digits does not round-trip a double (which needs 17). `1/3` becomes
   `0.3333333333`, and `1234567890.5` becomes `1234567890`. See section 11.
-- `nan` and `inf` are written bare and read back. `inf` round-trips. `nan` breaks equality.
-  Nothing validates coordinates on the way in.
+- A writer MUST refuse a value the reader would reject: `nan`, `inf`, and subnormals. The
+  reference writer throws, and CedarLogic reports the save as failed.
 
-A reader MUST reject a number with trailing junk. `3abc` is an error, not 3. The reference reader
-parses with `strtod` and then requires the remainder to be whitespace, so it accepts hex
-such as `0x10` and the word `infinity` as whole tokens. A stricter reader MAY reject those.
+A number MUST be plain decimal: an optional sign, digits with an optional `.` fraction (at
+least one digit overall), and an optional `e`/`E` exponent with its own optional sign and at
+least one digit. Surrounding spaces, tabs, CRs and LFs are ignored. Anything else is an error,
+including trailing junk (`3abc` is not 3), hex such as `0x10`, `nan`, `inf`, and a `,` decimal
+separator. Parsing never depends on the C locale. A value that overflows a double, or whose
+nonzero result would be subnormal or round to 0, is out of range.
 
 One field departs from this: the `(page N)` index is read as an integer, not a double, so
 `(page 1e3)` is malformed rather than page 1000. A writer MUST emit page indices as plain
@@ -965,9 +968,7 @@ write(read(write(read(D)))) == write(read(D))   // byte equality of the text
 Both hold for documents whose numbers survive 10 significant digits. They are not universal:
 coordinates are compared with exact `double ==`, so any value needing more than 10
 significant digits changes on the first write and the first equality fails. What is
-unconditional is stability from the second write onward. `nan` is the one exception to the
-model line even there: it writes and reads back as `nan`, so the bytes stay stable while
-`NaN != NaN` keeps the models unequal forever.
+unconditional is stability from the second write onward.
 
 In practice the 10-digit ceiling is only reachable by a hand-written file: CedarLogic keeps
 coordinates in single precision throughout (§9), so anything it produces carries at most ~7

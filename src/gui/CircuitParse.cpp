@@ -549,7 +549,18 @@ static cl::CircuitFile buildCircuitFile(vector<GUICanvas*> &glc) {
 }
 
 bool CircuitParse::saveCircuitV3(string filename, vector< GUICanvas* > glc, unsigned int currPage) {
-	return writeToFile(filename, cl::writeCircuitFile(buildCircuitFile(glc)));
+	string text;
+	try {
+		text = cl::writeCircuitFile(buildCircuitFile(glc));
+	} catch (const std::exception &e) {
+		lastError = e.what();
+		return false;
+	} catch (...) {
+		// Typed catches can miss libCircuitFile throws in the app binary; see readCircuit.
+		lastError = "An internal error prevented saving the circuit.";
+		return false;
+	}
+	return writeToFile(filename, text);
 }
 
 bool CircuitParse::saveCircuit(string filename, vector< GUICanvas* > glc, unsigned int currPage) {

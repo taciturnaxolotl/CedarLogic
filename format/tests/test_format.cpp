@@ -3,9 +3,13 @@
 
 #include "circuit_file_io.hpp"
 #include "migrate.hpp"
+#include "numeric.hpp"
 #include "sexpr.hpp"
 
 #include <algorithm>
+#include <clocale>
+#include <cstdlib>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -126,6 +130,64 @@ TEST_CASE("Trailing junk on a number is an error, not a prefix") {
 	    "(cedarlogic (version 3) (generator \"t\")"
 	    " (page 0 (gate \"AA_AND2\" (uuid \"1\") (at 3abc 0) (angle 0))))";
 	CHECK_THROWS_AS(readCircuitFile(doc), std::runtime_error);
+}
+
+TEST_CASE("Numbers are plain decimal on every platform") {
+	CHECK(parseDouble("1.5", "t") == 1.5);
+	CHECK(parseDouble("+2", "t") == 2);
+	CHECK(parseDouble(" -.5\r\n", "t") == -0.5);
+	CHECK(parseDouble("3.", "t") == 3);
+	CHECK(parseDouble("1e+15", "t") == 1e15);
+	CHECK(parseDouble("0e-99999", "t") == 0);
+	CHECK(parseLong(" +7 ", "t") == 7);
+	for (const char *junk : {"0x10", "nan", "inf", "infinity", "", ".", "1e", "1e+", "1,5", "e5"})
+		CHECK_THROWS_WITH_AS(parseDouble(junk, "t"), doctest::Contains("malformed number"),
+		                     std::runtime_error);
+	for (const char *junk : {"0x10", "1.0", "1e3", "-", ""})
+		CHECK_THROWS_WITH_AS(parseLong(junk, "t"), doctest::Contains("malformed integer"),
+		                     std::runtime_error);
+	for (const char *outOfRange : {"1e99999", "-1e99999", "1e-99999", "1e-310"})
+		CHECK_THROWS_WITH_AS(parseDouble(outOfRange, "t"), doctest::Contains("number out of range"),
+		                     std::runtime_error);
+	CHECK_THROWS_WITH_AS(parseLong("99999999999999999999", "t"),
+	                     doctest::Contains("integer out of range"), std::runtime_error);
+}
+
+TEST_CASE("The writer refuses numbers the reader would refuse") {
+	for (double v : {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN(),
+	                 std::numeric_limits<double>::denorm_min()}) {
+		CircuitFile cf;
+		Page pg;
+		GateInstance g;
+		g.uuid = "1";
+		g.libName = "AA_AND2";
+		g.at = { v, 0 };
+		pg.gates.push_back(g);
+		cf.pages.push_back(pg);
+		CHECK_THROWS_WITH_AS(writeCircuitFile(cf), doctest::Contains("out-of-range number"),
+		                     std::runtime_error);
+	}
+}
+
+TEST_CASE("Numbers parse the same under a comma-decimal C locale") {
+	const std::string saved = std::setlocale(LC_NUMERIC, nullptr);
+	bool found = false;
+	for (const char *name : {"de_DE.UTF-8", "de_DE", "fr_FR.UTF-8", "German"})
+		if (std::setlocale(LC_NUMERIC, name) && *std::localeconv()->decimal_point == ',') {
+			found = true;
+			break;
+		}
+	if (!found) {
+		std::setlocale(LC_NUMERIC, saved.c_str());
+		if (std::getenv("CEDARLOGIC_REQUIRE_COMMA_LOCALE"))
+			FAIL("no comma-decimal locale installed, but CEDARLOGIC_REQUIRE_COMMA_LOCALE is set");
+		MESSAGE("no comma-decimal locale installed; skipping");
+		return;
+	}
+	CHECK(parseDouble("1.5", "t") == 1.5);
+	CHECK_THROWS_AS(parseDouble("1,5", "t"), std::runtime_error);
+	CHECK(parseLong("-42", "t") == -42);
+	std::setlocale(LC_NUMERIC, saved.c_str());
 }
 
 TEST_CASE("Nesting is capped so a hostile file cannot overflow the stack") {
