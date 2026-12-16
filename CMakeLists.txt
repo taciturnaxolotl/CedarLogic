@@ -693,17 +693,7 @@ if(SENTRY_DSN AND NOT EMSCRIPTEN)
 endif()
 
 set(CPACK_PACKAGE_NAME "CedarLogic")
-# The name of the installed thing, with no version in it. CPack would otherwise
-# default both of these to "CedarLogic <version>", which is what made every
-# release install itself beside the last one instead of over it: the install
-# directory, the Start Menu folder and the Add/Remove Programs key were all
-# version-stamped, so 3.2.0 shared nothing with 3.1.2 and could not see it.
-# CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL looks the old copy up by exactly
-# this registry key, so with the version in it the lookup always missed and the
-# "uninstall the old one first" step silently did nothing.
-#
-# Add/Remove Programs still shows the version: it comes from DisplayVersion,
-# which CPack writes separately from CPACK_PACKAGE_VERSION.
+# No version in the name, so each release installs over the last.
 set(CPACK_PACKAGE_INSTALL_DIRECTORY "CedarLogic")
 set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "CedarLogic")
 # The executable sits at the top of the install folder, not in bin, which is
@@ -722,19 +712,15 @@ endif()
 set(CPACK_RESOURCE_FILE_LICENSE ${CMAKE_SOURCE_DIR}/res/LICENSE.txt)
 set(CPACK_NSIS_MUI_ICON ${CMAKE_SOURCE_DIR}/cmake\\\\icon.ico)
 set(CPACK_NSIS_MUI_WELCOMEFINISHPAGE_BITMAP ${CMAKE_SOURCE_DIR}/cmake\\\\InstallLarge.bmp)
-set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
-# That setting only finds a previous install under the registry key above, which
-# no release before this one used. Clear out the versioned installs the old
-# naming scheme left scattered across the machine.
+# Not CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL: it uninstalls in .onInit, before any wait.
 set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS
-    "!include \\\"${CMAKE_SOURCE_DIR}/cmake/cpack\\\\RemoveLegacyVersions.nsh\\\"
-    \\\${RemoveLegacyVersions}
-    !include \\\"${CMAKE_SOURCE_DIR}/cmake/cpack\\\\RestartAfterUpdate.nsh\\\"
-    \\\${WaitForCedarLogicToExit}"
+    "!include \\\"${CMAKE_SOURCE_DIR}/cmake/cpack\\\\RemovePreviousVersions.nsh\\\"
+    \\\${RemovePreviousVersions}"
 )
 set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS
     "!include \\\"${CMAKE_SOURCE_DIR}/cmake/cpack\\\\FileAssociation.nsh\\\"
     \\\${registerExtension} \\\"$INSTDIR\\\\CedarLogic.exe\\\" \\\".cdl\\\" \\\"CedarLogic Project\\\"
+    \\\${RestoreDesktopShortcut}
     \\\${RestartCedarLogic}"
 )
 set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
