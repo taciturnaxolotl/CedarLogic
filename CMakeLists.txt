@@ -674,7 +674,9 @@ endif()
 # what notarization requires.
 if(SENTRY_DSN AND NOT EMSCRIPTEN)
     if(WIN32)
-        install(PROGRAMS "$<TARGET_FILE:crashpad_handler>" DESTINATION ".")
+        # The staged copy, which release.yml Authenticode-signs beside CedarLogic.exe.
+        install(PROGRAMS "$<TARGET_FILE_DIR:CedarLogic>/$<TARGET_FILE_NAME:crashpad_handler>"
+                DESTINATION ".")
     elseif(APPLE)
         install(PROGRAMS "$<TARGET_FILE:crashpad_handler>"
                 DESTINATION "CedarLogic.app/Contents/MacOS")

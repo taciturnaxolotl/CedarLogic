@@ -185,9 +185,12 @@ tasks:
     desc: Stamp VERSION into CMakeLists.txt and flake.nix
     requires:
       vars: [VERSION_NUMBER]
+    vars:
+      # project() takes only numbers, so a prerelease suffix like -rc1 stays out of it.
+      PROJECT_VERSION: '{{regexReplaceAll "-.*" .VERSION_NUMBER ""}}'
     cmds:
-      - perl -pi -e 's/^project\(CedarLogic VERSION [0-9.]+\)/project(CedarLogic VERSION {{.VERSION_NUMBER}})/' CMakeLists.txt
-      - perl -pi -e 's/^(\s*version = )"[0-9.]+";/$1"{{.VERSION_NUMBER}}";/' flake.nix
+      - perl -pi -e 's/^project\(CedarLogic VERSION [0-9.]+\)/project(CedarLogic VERSION {{.PROJECT_VERSION}})/' CMakeLists.txt
+      - perl -pi -e 's/^(\s*version = )"[^"]*";/$1"{{.VERSION_NUMBER}}";/' flake.nix
 
   release:
     desc: Bump, tag, and push a release (`-- x.y.z` to pin it)

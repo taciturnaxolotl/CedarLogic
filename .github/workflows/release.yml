@@ -32,10 +32,27 @@ env:
   SIGNING_PROFILE: ${{ github.event.inputs.signing_profile || 'cedarlogic-public' }}
 
 jobs:
+  # A tag that disagrees with project() ships binaries reporting the wrong version.
+  check-version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag matches project(VERSION)
+        if: github.ref_type == 'tag'
+        run: |
+          TAG="${VERSION#v}"
+          PROJECT=$(sed -n 's/^project(CedarLogic VERSION \([0-9.]*\)).*/\1/p' CMakeLists.txt)
+          if [ "${TAG%%-*}" != "$PROJECT" ]; then
+            echo "::error::Tag $VERSION does not match project(CedarLogic VERSION $PROJECT) in CMakeLists.txt"
+            exit 1
+          fi
+
   # Build (or cache-restore) the Skia dist as part of this run, so every desktop
   # job downloads it from here rather than from a previous run's artifact, which
   # can expire or be missing.
   skia:
+    needs: check-version
     uses: ./.github/workflows/skia.yml
 
   build-windows:
@@ -143,10 +160,12 @@ jobs:
             exit 1
           fi
           echo "Smoke test passed: gate library parsed and rendered."
-          # Sign this one binary, not every .exe under build/, and hand over a
-          # Windows path since the signing action is PowerShell.
+          # Sign only what the installer ships from here, as Windows paths for
+          # the PowerShell signing action. The crash helper exists only with a DSN.
           EXE_DIR=$(cd "$(dirname "$EXE")" && pwd -W)
-          echo "exe=$EXE_DIR/CedarLogic.exe" >> $GITHUB_OUTPUT
+          FILES="$EXE_DIR/CedarLogic.exe"
+          if [ -e "$EXE_DIR/crashpad_handler.exe" ]; then FILES="$FILES,$EXE_DIR/crashpad_handler.exe"; fi
+          echo "files=$FILES" >> $GITHUB_OUTPUT
 
       # Smart App Control blocks unsigned executables outright, no "run anyway" (#123).
       - name: Azure login (OIDC)
@@ -158,13 +177,13 @@ jobs:
 
       # Before cpack, so the installer packages a signed binary. SAC rechecks the
       # app on every launch, not just at download.
-      - name: Sign CedarLogic.exe (Authenticode)
+      - name: Sign CedarLogic.exe and crashpad_handler.exe (Authenticode)
         uses: Azure/artifact-signing-action@v2
         with:
           endpoint: https://eus.codesigning.azure.net/
           signing-account-name: cedarlogicsign
           certificate-profile-name: ${{ env.SIGNING_PROFILE }}
-          files: ${{ steps.smoke.outputs.exe }}
+          files: ${{ steps.smoke.outputs.files }}
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -588,6 +607,7 @@ jobs:
             build/CedarLogic-*-Darwin.dSYM.zip
 
   build-wasm:
+    needs: check-version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -749,8 +769,9 @@ jobs:
           files: dist/*
 
       # Sparkle's "what's new" pane gets the announcement, but not the download
-      # table and checksum instructions.
+      # table and checksum instructions. Prereleases stay out, as on the AUR below.
       - name: Update Sparkle appcast
+        if: ${{ !contains(env.VERSION, '-') }}
         run: |
           RELEASE_BODY="$(cat prose.md)"
           ./scripts/update-appcast.sh \
@@ -764,6 +785,7 @@ jobs:
             "${{ github.repository }}"
 
       - name: Commit and push appcast
+        if: ${{ !contains(env.VERSION, '-') }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
