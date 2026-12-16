@@ -9,7 +9,7 @@ _____________________________________________________________________________
  that releases up to and including 3.2.0 left behind, one per release, each in
  its own folder.
 
- Usage (DesktopShortcut.nsh must already be included at the top level):
+ Usage (DesktopShortcut.nsh and RestartAfterUpdate.nsh must already be included at the top level):
    !include "RemovePreviousVersions.nsh"
    ${RemovePreviousVersions}
 
@@ -20,8 +20,6 @@ _____________________________________________________________________________
 
 !ifndef REMOVE_PREVIOUS_VERSIONS_NSH
 !define REMOVE_PREVIOUS_VERSIONS_NSH
-
-!include "${__FILEDIR__}\RestartAfterUpdate.nsh"
 
 ; Must match CPACK_PACKAGE_VENDOR in CMakeLists.txt; CPack records each install's folder under it.
 !define PREVIOUS_VENDOR "Cedarville University"

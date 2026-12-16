@@ -728,8 +728,11 @@ set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
 )
 # A "Create a Desktop shortcut" checkbox on the finish page, and the folder
 # page says what it is for, so it does not read as the place to ask for one.
+# Its "Run CedarLogic" box launches through Explorer, so not elevated.
 set(CPACK_NSIS_DEFINES
     "!include \\\"${CMAKE_SOURCE_DIR}/cmake/cpack\\\\DesktopShortcut.nsh\\\"
+    !include \\\"${CMAKE_SOURCE_DIR}/cmake/cpack\\\\RestartAfterUpdate.nsh\\\"
+    !define MUI_FINISHPAGE_RUN_FUNCTION LaunchCedarLogic
     !define MUI_DIRECTORYPAGE_TEXT_TOP \\\"Setup will install CedarLogic in the folder below. You shouldn't normally need to change this location.\\\"
     !define MUI_DIRECTORYPAGE_TEXT_DESTINATION \\\"Program Folder\\\""
 )

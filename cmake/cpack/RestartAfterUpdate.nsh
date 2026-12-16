@@ -7,7 +7,7 @@ _____________________________________________________________________________
  A silent update waits for the running CedarLogic (closed by WinSparkleUpdater)
  to exit before touching anything, and starts the new one when it is done.
 
- Usage:
+ Usage (include at the top level, since it defines a function):
    !include "RestartAfterUpdate.nsh"
    ${WaitForCedarLogicToExit}   ; called by RemovePreviousVersions, before anything is touched
    ${RestartCedarLogic}         ; after the files are written
@@ -25,9 +25,9 @@ _____________________________________________________________________________
 !define CEDARLOGIC_HELPER_POLLS 20
 
 ; Through Explorer, so the program runs as the user instead of inheriting the installer's elevation.
-!macro _LaunchCedarLogic
+Function LaunchCedarLogic
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\CedarLogic.exe"'
-!macroend
+FunctionEnd
 
 ; Sets $R0 to 0 while a CedarLogic.exe passing the extra tasklist FILTER is running.
 !macro _CedarLogicRunning FILTER
@@ -87,7 +87,7 @@ _____________________________________________________________________________
   cedarlogic_wait_blocked:
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "CedarLogic has not finished closing. Close every copy of it, then click Retry." /SD IDCANCEL IDRETRY cedarlogic_wait_check
     StrCmp $R4 1 0 cedarlogic_wait_abort
-    !insertmacro _LaunchCedarLogic
+    Call LaunchCedarLogic
   cedarlogic_wait_abort:
     Abort "CedarLogic did not finish closing, so nothing was changed."
 
@@ -104,7 +104,7 @@ _____________________________________________________________________________
   ; on its own page, where starting the program unasked would be a surprise.
   IfSilent 0 cedarlogic_restart_done
   IfFileExists "$INSTDIR\CedarLogic.exe" 0 cedarlogic_restart_done
-  !insertmacro _LaunchCedarLogic
+  Call LaunchCedarLogic
   cedarlogic_restart_done:
 !macroend
 

@@ -87,7 +87,7 @@ struct PolicyStatus {
     std::string sparkleValue;
     bool sparkleReachable = true;  // false: exists, but nothing can read it
 
-    std::string platformNote;   // set where no policy mechanism exists
+    std::string platformNote;   // set off Windows
 };
 
 PolicyStatus describeUpdatePolicy();

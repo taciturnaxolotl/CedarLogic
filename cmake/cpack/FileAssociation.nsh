@@ -114,7 +114,6 @@ _____________________________________________________________________________
   Exch 2
   Exch $R0 ;desc
   Exch 2
-  Push $0
   Push $1
  
   ReadRegStr $1 HKCR $R1 ""  ; read current file association
@@ -124,18 +123,17 @@ _____________________________________________________________________________
 NoBackup:
   WriteRegStr HKCR $R1 "" "$R0"  ; set our file association
  
-  ReadRegStr $0 HKCR $R0 ""
-  StrCmp $0 "" 0 Skip
-    WriteRegStr HKCR "$R0" "" "$R0"
-    WriteRegStr HKCR "$R0\shell" "" "open"
-    WriteRegStr HKCR "$R0\DefaultIcon" "" "$R2,0"
-Skip:
+  ; Every time, not just when new: an older install's values point into its deleted folder.
+  WriteRegStr HKCR "$R0" "" "$R0"
+  WriteRegStr HKCR "$R0\shell" "" "open"
+  WriteRegStr HKCR "$R0\DefaultIcon" "" "$R2,0"
   WriteRegStr HKCR "$R0\shell\open\command" "" '"$R2" "%1"'
   WriteRegStr HKCR "$R0\shell\edit" "" "Edit $R0"
   WriteRegStr HKCR "$R0\shell\edit\command" "" '"$R2" "%1"'
+  ; Explorer caches file icons until told the associations changed.
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
  
   Pop $1
-  Pop $0
   Pop $R2
   Pop $R1
   Pop $R0
@@ -162,7 +160,6 @@ Skip:
   Exch
   Exch $R0 ;ext
   Exch
-  Push $0
   Push $1
  
   ReadRegStr $1 HKCR $R0 ""
@@ -175,12 +172,12 @@ Skip:
 Restore:
   WriteRegStr HKCR $R0 "" $1
   DeleteRegValue HKCR $R0 "backup_val"
-  DeleteRegKey HKCR $R1 ;Delete key with association name settings
  
 NoOwn:
+  DeleteRegKey HKCR $R1 ;Delete key with association name settings
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
  
   Pop $1
-  Pop $0
   Pop $R1
   Pop $R0
  
