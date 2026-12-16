@@ -19,6 +19,7 @@
 #include <sstream>
 #include <cerrno>
 #include <cstring>
+#include <limits>
 
 // Windows doesn't define EDQUOT (disk quota exceeded) - define it for compatibility
 #ifdef _MSC_VER
@@ -241,7 +242,7 @@ void CircuitParse::applyCircuitFile(const cl::CircuitFile &cf) {
 			params.push_back(parameter("angle", angle.str(), true)); // model lifts angle out of params
 
 			ostringstream position;
-			position.precision(12); // don't lose coordinate precision in the double->text hop
+			position.precision(std::numeric_limits<double>::max_digits10); // lossless double->text hop
 			position << g.at.x << "," << g.at.y;
 
 			vector<gateConnector> outputs; // everything passed as inputs; see note above
@@ -599,13 +600,13 @@ bool CircuitParse::saveCircuit(string filename, vector< GUICanvas* > glc, unsign
 		wireList = glc[i]->getWireList();
 		unordered_map< unsigned long, guiGate* >::iterator thisGate = gateList->begin();
 		while (thisGate != gateList->end()) {
-			(thisGate->second)->saveGate(&parser);
+			(thisGate->second)->saveGate(&parser, true);
 			thisGate++;
 		}
 		
 		unordered_map< unsigned long, guiWire* >::iterator thisWire = wireList->begin();
 		while (thisWire != wireList->end()) {
-			(thisWire->second)->saveWire(&parser);
+			(thisWire->second)->saveWire(&parser, true);
 			thisWire++;
 		}
 		
@@ -672,15 +673,13 @@ bool CircuitParse::saveCircuitLegacy(string filename, vector< GUICanvas* > glc, 
 		wireList = glc[i]->getWireList();
 		unordered_map< unsigned long, guiGate* >::iterator thisGate = gateList->begin();
 		while (thisGate != gateList->end()) {
-			// Use legacy save method (single wire IDs)
-			(thisGate->second)->saveGateLegacy(&parser);
+			(thisGate->second)->saveGate(&parser, false);
 			thisGate++;
 		}
 
 		unordered_map< unsigned long, guiWire* >::iterator thisWire = wireList->begin();
 		while (thisWire != wireList->end()) {
-			// Use legacy save method (single wire ID)
-			(thisWire->second)->saveWireLegacy(&parser);
+			(thisWire->second)->saveWire(&parser, false);
 			thisWire++;
 		}
 

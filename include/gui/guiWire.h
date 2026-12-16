@@ -121,9 +121,8 @@ public:
 	const std::vector<GLPoint2f>& getIntersectPoints() const { return renderInfo.intersectPoints; }
 
 	// Give directions for XML tag definition of wire
-	void saveWire(XMLParser* xparse);
-	// Save in v1.x compatible format (single wire ID)
-	void saveWireLegacy(XMLParser* xparse);
+	// allIds is false for the v1.x format, which names only the wire's first id.
+	void saveWire(XMLParser* xparse, bool allIds);
 
 	// Get the list of pointers to segments that constitute the wire shape
 	// Get the mapping of ID to segment that is the wire shape

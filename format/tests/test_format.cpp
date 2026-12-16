@@ -178,6 +178,11 @@ TEST_CASE("The writer refuses numbers the reader would refuse") {
 		CHECK_THROWS_WITH_AS(writeCircuitFile(cf), doctest::Contains("out-of-range number"),
 		                     std::runtime_error);
 	}
+	CircuitFile cf;
+	cf.pages.push_back({});
+	cf.pages[0].gates.push_back({});
+	cf.pages[0].gates[0].angle = -std::numeric_limits<double>::infinity();
+	CHECK_THROWS_WITH_AS(writeCircuitFile(cf), doctest::Contains("number \"-inf\""), std::runtime_error);
 }
 
 TEST_CASE("Numbers parse the same under a comma-decimal C locale") {

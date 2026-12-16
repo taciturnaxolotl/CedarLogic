@@ -321,9 +321,8 @@ public:
 	unsigned long long appearanceHash() const;
 	bool isConnectionInput(string idx) { return isInput[idx]; };
 	
-	void saveGate(XMLParser*);
-	// Save in v1.x compatible format (single wire IDs)
-	void saveGateLegacy(XMLParser*);
+	// allIds is false for the v1.x format, which names only each wire's first id.
+	void saveGate(XMLParser*, bool allIds);
 
 	//*********************************
 	//Edit by Joshua Lansford 6/06/2007
