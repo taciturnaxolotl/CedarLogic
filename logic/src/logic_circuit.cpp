@@ -225,7 +225,10 @@ IDType Circuit::newGate(const string &type, IDType gateID ) {
 		auto it = gateRegistry().find(type);
 		if( it != gateRegistry().end() ) {
 			gateList[thisGateID] = it->second.create(this);
+			// Polled gates run every step; others run once at the next step, after their params,
+			// so outputs wired alone are driven.
 			if( it->second.polled ) polledGates.insert(thisGateID);
+			else gateUpdateList.insert(thisGateID);
 		} else {
 			WARNING( "Circuit::newGate() - Invalid logic type!" );
 			return ID_NONE;

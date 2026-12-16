@@ -293,6 +293,94 @@ TEST_CASE("REGISTER drops CURRENT_VALUE bits beyond its width") {
 	}
 }
 
+// The new value was stored, but only a capture re-drove the pins.
+TEST_CASE("REGISTER re-drives its pins when CURRENT_VALUE is edited") {
+	Register r;
+	r.load(3);
+	REQUIRE(r.out() == 3);
+	r.param("CURRENT_VALUE", "9");
+	CHECK(r.out() == 9);
+}
+
+TEST_CASE("REGISTER reports CURRENT_VALUE masked to its width at once") {
+	Bench r("REGISTER");
+	r.c.setGateParameter(r.gate, "INPUT_BITS", "4");
+	r.c.setGateParameter(r.gate, "CURRENT_VALUE", "255");
+	CHECK(r.c.getGateParameter(r.gate, "CURRENT_VALUE") == "15");
+}
+
+// The first run re-drove the stored value, which holds no unknowns, and that
+// cleared a saved UNKNOWN_OUTPUTS, so a reloaded register lost its blue digits.
+TEST_CASE("a loaded UNKNOWN_OUTPUTS survives until a real capture") {
+	Bench r("REGISTER");
+	r.c.setGateParameter(r.gate, "INPUT_BITS", "1");
+	r.c.setGateParameter(r.gate, "NO_HOLD", "true");
+	r.c.setGateParameter(r.gate, "CURRENT_VALUE", "0");
+	r.c.setGateParameter(r.gate, "UNKNOWN_OUTPUTS", "true");
+	r.drive("IN_0", 1);
+	r.drive("clock", 0);
+	stepN(r.c, 3);
+	CHECK(r.c.getGateParameter(r.gate, "UNKNOWN_OUTPUTS") == "true");
+	r.pulses(1);
+	CHECK(r.c.getGateParameter(r.gate, "UNKNOWN_OUTPUTS") == "false");
+}
+
+// A gate is only evaluated when an input changes or a param asks for it, so one
+// wired on its outputs alone, with only width params, never ran: its wires sat at HI_Z.
+TEST_CASE("a new gate wired only on its outputs drives them") {
+	SUBCASE("REGISTER") {
+		Bench r("REGISTER");
+		r.c.setGateParameter(r.gate, "INPUT_BITS", "2");
+		IDType o0 = r.output("OUT_0"), inv0 = r.output("OUTINV_0");
+		stepN(r.c, 3);
+		CHECK(r.c.getWireState(o0) == ZERO);
+		CHECK(r.c.getWireState(inv0) == ONE);
+	}
+	SUBCASE("JKFF") {
+		Bench ff("JKFF");
+		IDType q = ff.output("Q"), nq = ff.output("nQ");
+		stepN(ff.c, 3);
+		CHECK(ff.c.getWireState(q) == ZERO);
+		CHECK(ff.c.getWireState(nq) == ONE);
+	}
+	SUBCASE("RAM") {
+		Bench ram("RAM");
+		ram.c.setGateParameter(ram.gate, "ADDRESS_BITS", "1");
+		ram.c.setGateParameter(ram.gate, "DATA_BITS", "2");
+		IDType d0 = ram.output("DATA_OUT_0"), d1 = ram.output("DATA_OUT_1");
+		stepN(ram.c, 3);
+		CHECK(ram.c.getWireState(d0) == ZERO);
+		CHECK(ram.c.getWireState(d1) == ZERO);
+	}
+}
+
+// Polled gates already run every step; queuing a new one for its first
+// evaluation too ran it twice in step one, flipping a CLOCK's phase and
+// shortening a PULSE.
+TEST_CASE("a new polled gate runs once on its first step") {
+	Circuit c;
+	auto trace = [&](IDType w) {
+		std::string seen;
+		for (int i = 0; i < 6; i++) {
+			stepN(c, 1);
+			seen += c.getWireState(w) == ONE ? '1' : '0';
+		}
+		return seen;
+	};
+	SUBCASE("CLOCK") {
+		IDType clk = c.newGate("CLOCK"), w = c.newWire();
+		c.setGateParameter(clk, "HALF_CYCLE", "3");
+		c.connectGateOutput(clk, "CLK", w);
+		CHECK(trace(w) == "111000");
+	}
+	SUBCASE("PULSE") {
+		IDType pulse = c.newGate("PULSE"), w = c.newWire();
+		c.setGateParameter(pulse, "PULSE", "3");
+		c.connectGateOutput(pulse, "OUT_0", w);
+		CHECK(trace(w) == "111000");
+	}
+}
+
 // MAX_COUNT returned false from setParameter, so the carry was not recomputed.
 TEST_CASE("REGISTER recomputes carry out when MAX_COUNT changes") {
 	Register r;

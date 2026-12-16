@@ -71,9 +71,8 @@ Gate_REGISTER::Gate_REGISTER() : Gate_PASS() {
 	currentValue = 0;
 	maxCount = 0;
 
-	// An initialization value, to make REGISTERs initialize more
-	// nicely when loading them or making new ones:
-	firstGateProcess = true;
+	// A new register shows its value before anything clocks it.
+	outputsStale = true;
 }
 
 
@@ -92,13 +91,6 @@ void Gate_REGISTER::gateProcess( void ) {
 	// Masked here, once both CURRENT_VALUE and INPUT_BITS are known in whatever order they came;
 	// stray high bits would resurface through a right shift.
 	currentValue &= valueMask();
-
-	// If this is the first time this gate has been simulated,
-	// then output the currentValue to the pins:
-	if( firstGateProcess ) {
-		firstGateProcess = false;
-		outBus = ulong_to_bus( currentValue, inBits );
-	}
 
 	bool clear = getInputState("clear") == ONE, set = getInputState("set") == ONE, load = getInputState("load") == ONE;
 	bool count = getInputState("count_enable") == ONE, shift = getInputState("shift_enable") == ONE;
@@ -169,17 +161,24 @@ void Gate_REGISTER::gateProcess( void ) {
 	// Set the output values:
 	setOutputState("carry_out", carryOut);
 	
-	// A latched unknown drives the pins as ZERO, so a state machine does not
-	// drown in unknowns (Joshua Lansford, 3/15/07); the GUI is still told.
+	// Only a capture says whether an unknown was latched; the stored value cannot hold one.
 	if( !outBus.empty() ) {
 		bool sawUnknown = std::find( outBus.begin(), outBus.end(), UNKNOWN ) != outBus.end();
-		for( StateType &bit : outBus ) if( bit != ONE ) bit = ZERO;
-		setOutputBusState("OUT", outBus);
-		setOutputBusState("OUTINV", outBus);
 		if( sawUnknown != unknownOutputs ) {
 			unknownOutputs = sawUnknown;
 			listChangedParam("UNKNOWN_OUTPUTS");
 		}
+	} else if( outputsStale ) {
+		outBus = ulong_to_bus( currentValue, inBits );
+	}
+	outputsStale = false;
+
+	// A latched unknown drives the pins as ZERO, so a state machine does not
+	// drown in unknowns (Joshua Lansford, 3/15/07); the GUI is still told.
+	if( !outBus.empty() ) {
+		for( StateType &bit : outBus ) if( bit != ONE ) bit = ZERO;
+		setOutputBusState("OUT", outBus);
+		setOutputBusState("OUTINV", outBus);
 	}
 
 	// Update the GUI's knowledge of our current value, if it has changed:
@@ -198,6 +197,7 @@ bool Gate_REGISTER::setParameter( string paramName, string value ) {
 		return false;
 	} else if( paramName == "CURRENT_VALUE" ) {
 		iss >> currentValue;
+		outputsStale = true;
 	} else if( paramName == "MAX_COUNT" ) {
 		iss >> maxCount;
 	} else if( paramName == "SYNC_SET" ) {
@@ -231,7 +231,7 @@ void Gate_REGISTER::inputBitsChanged() {
 string Gate_REGISTER::getParameter( string paramName ) {
 	ostringstream oss;
 	if( paramName == "CURRENT_VALUE" ) {
-		oss << currentValue;
+		oss << ( currentValue & valueMask() );
 		return oss.str();
 	} else if( paramName == "UNKNOWN_OUTPUTS" ) {
 		oss << (unknownOutputs ? "true" : "false");

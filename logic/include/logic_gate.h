@@ -422,9 +422,8 @@ protected:
 
 	unsigned long currentValue;
 
-	// An initialization value, to make REGISTERs initialize more
-	// nicely when loading them or making new ones:
-	bool firstGateProcess;
+	// currentValue changed without a capture, so the pins must be re-driven.
+	bool outputsStale;
 
 	// The clock pin had a rising edge and clocking is enabled.
 	bool hasClockEdge();
