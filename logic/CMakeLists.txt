@@ -85,13 +85,27 @@ if(BUILD_TESTING)
 		target_link_libraries(UpdateInfo PUBLIC wininet)
 	endif()
 
-	add_executable(test_logic tests/test.cpp tests/test_circuit.cpp tests/test_fsm_junctions.cpp tests/test_sequential.cpp tests/test_memory.cpp tests/test_events.cpp)
-	target_link_libraries(test_logic PRIVATE doctest::doctest Logic XMLParser UpdateInfo)
+	# The fixture replay test reads real .cdl files through the wx-free format
+	# library. The top-level build adds format/ first; standalone, pull it in here
+	# without its own test suite.
+	if(NOT TARGET CircuitFile)
+		set(LOGIC_BUILD_TESTING ${BUILD_TESTING})
+		set(BUILD_TESTING OFF)
+		add_subdirectory("${PROJECT_SOURCE_DIR}/../format" "${CMAKE_CURRENT_BINARY_DIR}/format")
+		set(BUILD_TESTING ${LOGIC_BUILD_TESTING})
+	endif()
+
+	add_executable(test_logic tests/test.cpp tests/test_circuit.cpp tests/test_fsm_junctions.cpp tests/test_sequential.cpp tests/test_memory.cpp tests/test_events.cpp tests/test_replay.cpp)
+	target_link_libraries(test_logic PRIVATE doctest::doctest Logic XMLParser UpdateInfo CircuitFile)
+	# The format headers need C++17; the engine itself stays C++11.
+	set_target_properties(test_logic PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 
 	# Inject the fixture path so the XML reading test is independent of cwd.
 	target_compile_definitions(test_logic PRIVATE
 		"TESTXML_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/testxml.txt\""
-		"GATEDEFS_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/../res/cl_gatedefs.xml\"")
+		"GATEDEFS_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/../res/cl_gatedefs.xml\""
+		"FIXTURES_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/../format/tests/fixtures\""
+		"GOLDENS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/goldens\"")
 
 	if(ENABLE_SANITIZERS AND NOT MSVC)
 		target_compile_options(XMLParser PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)

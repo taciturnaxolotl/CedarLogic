@@ -32,10 +32,17 @@ inline void pulseClock(Circuit &c, IDType clockDriver, int settle = 3) {
 	c.setGateParameter(clockDriver, "OUTPUT_NUM", "0"); stepN(c, settle);
 }
 
-// One <gate> of the shipped library: its logic params and its dialog ranges, keyed by param name.
+// A pin of a library gate, with the hotspot params the GUI sends the core for it.
+struct LibraryPin {
+	std::string name, enableInput;
+	bool input = false, inverted = false;
+};
+
+// One <gate> of the shipped library: its logic params and its dialog ranges, keyed by param name, and its pins.
 struct LibraryGate {
 	std::string name, logicType;
 	std::map<std::string, std::string> logicParams, dialogRanges;
+	std::vector<LibraryPin> pins;
 };
 
 inline std::string trimmed(const std::string &s) {
@@ -67,6 +74,13 @@ inline std::vector<LibraryGate> readGateLibrary(const char *path) {
 		if (gates.empty()) return;
 		LibraryGate &g = gates.back();
 		if (tag == "name" && g.name.empty()) g.name = value;
+		else if (tag == "input" || tag == "output") {
+			g.pins.emplace_back();
+			g.pins.back().input = tag == "input";
+		}
+		else if (tag == "name" && !g.pins.empty() && g.pins.back().name.empty()) g.pins.back().name = value;
+		else if (tag == "inverted" && !g.pins.empty()) g.pins.back().inverted = value == "true";
+		else if (tag == "enable_input" && !g.pins.empty()) g.pins.back().enableInput = value;
 		else if (tag == "logic_type") g.logicType = value;
 		else if (tag == "logic_param") g.logicParams[value.substr(0, value.find(' '))] = trimmed(value.substr(value.find(' ') + 1));
 		else if (tag == "varname") varname = value.compare(0, 6, "LOGIC ") == 0 ? value.substr(6) : std::string();

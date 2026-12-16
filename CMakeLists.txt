@@ -546,14 +546,15 @@ include_directories(
 	"${CMAKE_CURRENT_BINARY_DIR}"
 )
 
+# format/ is the wx-free v3 .cdl model, legacy reader, and migration layer; the
+# app links it to load circuits and surface migration notices. It also builds its
+# own doctest suite under BUILD_TESTING. Added before logic/, whose fixture replay
+# test links it.
+add_subdirectory("${PROJECT_SOURCE_DIR}/format/")
+
 add_subdirectory(
     "${PROJECT_SOURCE_DIR}/logic/"
 )
-
-# format/ is the wx-free v3 .cdl model, legacy reader, and migration layer; the
-# app links it to load circuits and surface migration notices. It also builds its
-# own doctest suite under BUILD_TESTING.
-add_subdirectory("${PROJECT_SOURCE_DIR}/format/")
 
 if(BUILD_TESTING)
     # Headless differential test for the collision checker's spatial grid.
