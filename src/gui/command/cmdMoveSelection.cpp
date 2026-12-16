@@ -57,10 +57,7 @@ bool cmdMoveSelection::Undo() {
 		if (wire == nullptr) continue; // error, wire not found
 		wire->setSegmentMap(oldSegMaps[wireList[i]]);
 	}
-	for (unsigned int i = 0; i < proxconnects.size(); i++) {
-		proxconnects[i]->Undo();
-	}
-	return true;
+	return undoEach(proxconnects);
 }
 
 vector<std::unique_ptr<klsCommand>> * cmdMoveSelection::getConnections() {

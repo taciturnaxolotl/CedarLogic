@@ -88,16 +88,14 @@ void cmdCreateGate::sendHotspotParams(GUICircuit *gCircuit, unsigned long gid, c
 }
 
 bool cmdCreateGate::Undo() {
-	for (unsigned int i = 0; i < proxconnects.size(); i++) {
-		proxconnects[i]->Undo();
-	}
+	const bool ok = undoEach(proxconnects);
 	gCanvas->removeGate(gid);
 	gCircuit->deleteGate(gid);
 	string logicType = gateLibrary().libParser.getGateLogicType(gateType);
 	if (logicType.size() > 0) {
 		gCircuit->sendMessageToCore(klsMessage::Message(klsMessage::MT_DELETE_GATE, new klsMessage::Message_DELETE_GATE(gid)));
 	}
-	return true;
+	return ok;
 }
 
 std::string cmdCreateGate::toString() const {

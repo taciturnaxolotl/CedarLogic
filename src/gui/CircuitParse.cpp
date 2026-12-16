@@ -267,17 +267,30 @@ static string wireDropReason(const cl::WireInstance &w) {
 	return "it connects to nothing";
 }
 
+// Whether `ids` are free, or are exactly one wire already on this page. A wire shared with another page,
+// or two wires sharing a bus line, would leave a canvas holding a wire another one's delete frees.
+bool CircuitParse::wireFitsPage(const vector<IDType> &ids) const {
+	if (ids.empty()) return false;
+	for (IDType id : ids) {
+		guiWire *owner = gCanvas->getCircuit()->getWire(id);
+		if (owner == nullptr) continue;
+		if (owner->getIDs() != ids || gCanvas->getWireList()->count(owner->getID()) == 0) return false;
+	}
+	return true;
+}
+
 void CircuitParse::applyWireShape(const cl::WireInstance &w) {
 	vector<IDType> ids;
 	for (const string &id : w.ids) ids.push_back(strtoull(id.c_str(), nullptr, 10));
 
 	GUICircuit *gCircuit = gCanvas->getCircuit();
-	const bool made = !ids.empty() && gCircuit->getWire(ids.front()) != nullptr;
-	if (!made) {
+	const bool fits = wireFitsPage(ids);
+	if (!fits || gCircuit->getWire(ids.front()) == nullptr) {
 		cl::MigrationNotice n;
 		n.severity = cl::Severity::Warning;
 		n.summary = "Wire " + (w.ids.empty() ? string("(no id)") : w.ids.front()) +
-		            " could not be loaded, because " + wireDropReason(w);
+		            " could not be loaded, because " +
+		            (fits || ids.empty() ? wireDropReason(w) : string("another wire already uses its id"));
 		n.detail = "The wire and its routing are not in the circuit. Redraw it, or fix the "
 		           "file so that every connection names a gate on the same page.";
 		applyNotices.push_back(std::move(n));
@@ -393,6 +406,7 @@ void CircuitParse::parseGateToSend(string type, string ID, string position, vect
 	// Connect inputs and outputs.
 	GUICircuit *gCircuit = gCanvas->getCircuit();
 	for (unsigned int i = 0; i < inputs.size(); i++) {
+		if (!wireFitsPage(inputs[i].wireIds)) continue;   // reported when its shape is laid in
 
 		guiWire *wire = gCircuit->createWire(inputs[i].wireIds);
 
@@ -402,6 +416,7 @@ void CircuitParse::parseGateToSend(string type, string ID, string position, vect
 		gCanvas->insertWire(wire);
 	}
 	for (unsigned int i = 0; i < outputs.size(); i++) {
+		if (!wireFitsPage(outputs[i].wireIds)) continue;
 
 		guiWire *wire = gCircuit->createWire(outputs[i].wireIds);
 

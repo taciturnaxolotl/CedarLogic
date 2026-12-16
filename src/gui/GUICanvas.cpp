@@ -116,6 +116,8 @@ void GUICanvas::addPointerObjects() {
 }
 
 void GUICanvas::clearCircuit() {
+	// A paste, preview gate or wire-segment drag would otherwise outlive the circuit it points into.
+	if (isBusy()) cancelDrag();
 	selectedGates.clear();
 	selectedWires.clear();
 	preMove.clear();
@@ -129,7 +131,6 @@ void GUICanvas::clearCircuit() {
 	hotspotHighlight = "";
 	potentialConnectionHotspots.clear();
 	drawWireHover = false;
-	isWithinPaste = false;
 	saveMove = false;
 }
 

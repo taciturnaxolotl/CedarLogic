@@ -97,9 +97,10 @@ cmdPasteBlock* klsClipboard::pasteBlock( GUICircuit* gCircuit, GUICanvas* gCanva
     		// An unrecognized keyword ends the block, as the old chain did.
     		klsCommand* cg = cmd::fromLine(temp);
     		if (cg == NULL) break;
-    		cmdList.push_back( cg );
     		cg->setPointers( gCircuit, gCanvas, gateids, wireids );
-    		cg->Do();
+    		// A line that cannot apply here (an unknown gate, a wire to it) stays out of the paste's history.
+    		if (!cg->Do()) { delete cg; continue; }
+    		cmdList.push_back( cg );
     	}
 		gCanvas->unselectAllGates();
 		gCanvas->unselectAllWires();

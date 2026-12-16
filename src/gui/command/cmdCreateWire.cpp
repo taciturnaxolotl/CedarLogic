@@ -41,6 +41,8 @@ cmdCreateWire::~cmdCreateWire() {
 }
 
 bool cmdCreateWire::Do() {
+	// Pins the gates lack (a pasted type missing from this library) would leave an orphan, selected wire.
+	if (!validateBusLines()) return false;
 
 	guiWire *wire = gCircuit->createWire(wireIds);
 	gCanvas->insertWire(wire);
@@ -57,9 +59,7 @@ bool cmdCreateWire::Do() {
 }
 
 bool cmdCreateWire::Undo() {
-
-	conn1->Undo();
-	conn2->Undo();
+	const bool ok = undoEach(std::vector<klsCommand *>{ conn1, conn2 });
 
 	for (IDType wireId : wireIds) {
 		gCircuit->sendMessageToCore(klsMessage::Message(klsMessage::MT_DELETE_WIRE,
@@ -69,7 +69,7 @@ bool cmdCreateWire::Undo() {
 	gCanvas->removeWire(wireIds[0]);
 	gCircuit->deleteWire(wireIds[0]);
 
-	return true;
+	return ok;
 }
 
 bool cmdCreateWire::validateBusLines() const {

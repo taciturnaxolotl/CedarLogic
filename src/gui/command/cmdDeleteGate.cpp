@@ -67,21 +67,14 @@ bool cmdDeleteGate::Do() {
 		if (gGate->isConnected(connWalk->first)) {
 			//grab the wire on that connection
 			guiWire* gWire = gGate->getConnection(connWalk->first);
-			//create a disconnect command and do it
-			cmdDisconnectWire* disconn = new cmdDisconnectWire(gCircuit, gWire->getID(), gateId, connWalk->first);
-			cmdList.push(std::unique_ptr<klsCommand>(disconn));
-			disconn->Do();
+			record(cmdList, new cmdDisconnectWire(gCircuit, gWire->getID(), gateId, connWalk->first));
 
 			if (isBufferLoop(gCircuit, gWire) || gWire->numConnections() < 2) deleteWires.insert(gWire->getID());
 		}
 		connWalk++;
 	}
 
-	for (IDType wireId : deleteWires) {
-		cmdDeleteWire* delwire = new cmdDeleteWire(gCircuit, gCanvas, wireId);
-		cmdList.push(std::unique_ptr<klsCommand>(delwire));
-		delwire->Do();
-	}
+	for (IDType wireId : deleteWires) record(cmdList, new cmdDeleteWire(gCircuit, gCanvas, wireId));
 
 	float x, y;
 	gGate->getGLcoords(x, y);
@@ -111,12 +104,9 @@ bool cmdDeleteGate::Undo() {
 	}
 	gCanvas->insertGate(gateId, gate, 0, 0);
 
-	while (!(cmdList.empty())) {
-		cmdList.top()->Undo();
-		cmdList.pop();
-	}
+	const bool ok = undoEach(cmdList);
 
 	// The core gate is brand new, so it needs its pin settings like a freshly placed one.
 	cmdCreateGate::sendHotspotParams(gCircuit, gateId, gateType);
-	return true;
+	return ok;
 }

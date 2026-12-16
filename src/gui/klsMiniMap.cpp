@@ -36,6 +36,8 @@ klsMiniMap::klsMiniMap(wxWindow *parent, wxWindowID id,
         long style, const wxString& name)
 		: wxGLCanvas(parent, glCanvasAttributes(), id, pos, size, style|wxSUNKEN_BORDER, name) {
 	currentCanvas = NULL;
+	gateList = NULL;
+	wireList = NULL;
 	// Small Ganesh cache: this canvas only ever holds one thumbnail.
 	canvasGL = new cl::render::CanvasGL(this, /*smallCache=*/true);
 }
@@ -49,6 +51,7 @@ klsMiniMap::~klsMiniMap() {
 // Compute the fit box the thumbnail is drawn into (minCorner/maxCorner) and the
 // content signature that caches it. Must run before generateImageSkia().
 void klsMiniMap::setViewport() {
+	if (gateList == NULL) return;   // no canvas has handed over its lists yet
 	wxSize sz = GetClientSize();
 	float minX = FLT_MAX, minY = FLT_MAX, maxX = -FLT_MAX, maxY = -FLT_MAX;
 	// Accumulate a cheap content signature (gate ids + positions) so the Skia

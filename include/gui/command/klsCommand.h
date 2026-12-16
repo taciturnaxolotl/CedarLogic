@@ -1,6 +1,8 @@
 
 #pragma once
 
+#include <memory>
+#include <stack>
 #include <string>
 #include <unordered_map>
 #include "wx/cmdproc.h"
@@ -40,6 +42,18 @@ public:
 	virtual int pageToShow(bool isUndo) const { return -1; }
 
 protected:
+	using Children = std::stack<std::unique_ptr<klsCommand>>;
+	// Run `child` and keep it for undo only if it applied, so a step that never happened is never reversed.
+	static void record(Children &children, klsCommand *child);
+	// Undo every child, newest first; false if any failed, so broken history is not hidden.
+	template <class Seq> static bool undoEach(const Seq &children) {
+		bool ok = true;
+		for (auto it = children.rbegin(); it != children.rend(); ++it) ok = (*it)->Undo() && ok;
+		return ok;
+	}
+	// The same for a stack of recorded children, which are dropped once undone.
+	static bool undoEach(Children &children);
+
 	GUICircuit *gCircuit;
 	GUICanvas *gCanvas;
 	bool fromString;

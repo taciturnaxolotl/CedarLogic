@@ -25,25 +25,15 @@ cmdDeleteSelection::~cmdDeleteSelection() {
 
 bool cmdDeleteSelection::Do() {
 
-	for (unsigned int i = 0; i < wires.size(); i++) {
-		cmdList.push(std::unique_ptr<klsCommand>(new cmdDeleteWire(gCircuit, gCanvas, wires[i])));
-		cmdList.top()->Do();
-	}
-	for (unsigned int i = 0; i < gates.size(); i++) {
-		cmdList.push(std::unique_ptr<klsCommand>(new cmdDeleteGate(gCircuit, gCanvas, gates[i])));
-		cmdList.top()->Do();
-	}
+	for (unsigned int i = 0; i < wires.size(); i++) record(cmdList, new cmdDeleteWire(gCircuit, gCanvas, wires[i]));
+	for (unsigned int i = 0; i < gates.size(); i++) record(cmdList, new cmdDeleteGate(gCircuit, gCanvas, gates[i]));
 	if (gCircuit->getOscope() != NULL) gCircuit->getOscope()->UpdateMenu();
 
 	return true;
 }
 
 bool cmdDeleteSelection::Undo() {
-
-	while (!(cmdList.empty())) {
-		cmdList.top()->Undo();
-		cmdList.pop();
-	}
+	const bool ok = undoEach(cmdList);
 	if (gCircuit->getOscope() != NULL) gCircuit->getOscope()->UpdateMenu();
-	return true;
+	return ok;
 }

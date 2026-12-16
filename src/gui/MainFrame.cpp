@@ -671,7 +671,7 @@ void MainFrame::clearDocument() {
 	documentLock.release();
 	openedFilename = "";
 	recoveredFrom = "";
-	recoveredUnsaved = false;
+	unsavedBeyondHistory = false;
 	loadedFileFormat = 3;  // a fresh circuit saves as v3
 	saveFormatDecided = false;
 }
@@ -820,7 +820,7 @@ bool MainFrame::writeDocument(const wxString &path) {
 	if (!saveAndReport(path, format, "Save")) return false;
 	removeTempFile();   // the file on disk is now the newer copy
 	commandProcessor->MarkAsSaved();
-	recoveredUnsaved = false;
+	unsavedBeyondHistory = false;
 	return true;
 }
 
@@ -1124,9 +1124,9 @@ void MainFrame::OnUndo(wxCommandEvent& event) {
 	// where it happens instead of silently changing an off-screen page.
 	klsCommand *cmd = (klsCommand *)commandProcessor->GetCurrentCommand();
 	if (cmd != NULL) switchToCanvas(cmd->getCanvas());
-	commandProcessor->Undo();
+	if (cmd != NULL && !commandProcessor->Undo()) discardBrokenHistory("undo", cmd);
 	// Tab commands can't be followed by pointer; they name a page to show after.
-	if (cmd != NULL) { int p = cmd->pageToShow(true); if (p >= 0) showCanvasIndex(p); }
+	else if (cmd != NULL) { int p = cmd->pageToShow(true); if (p >= 0) showCanvasIndex(p); }
 	resumeTimers(TIMER_POLL_MS);
 	currentCanvas->Update();
 }
@@ -1145,10 +1145,18 @@ void MainFrame::OnRedo(wxCommandEvent& event) {
 		if (node && node->GetNext()) cmd = (klsCommand *)node->GetNext()->GetData();
 	}
 	if (cmd != NULL) switchToCanvas(cmd->getCanvas());
-	commandProcessor->Redo();
-	if (cmd != NULL) { int p = cmd->pageToShow(false); if (p >= 0) showCanvasIndex(p); }
+	if (cmd != NULL && !commandProcessor->Redo()) discardBrokenHistory("redo", cmd);
+	else if (cmd != NULL) { int p = cmd->pageToShow(false); if (p >= 0) showCanvasIndex(p); }
 	resumeTimers(TIMER_POLL_MS);
 	currentCanvas->Update();
+}
+
+// Ids are never reused, so a step that cannot replay means the history no longer fits the circuit: drop all of it.
+void MainFrame::discardBrokenHistory(const wxString &action, wxCommand *cmd) {
+	SetStatusText("Could not " + action + " \"" + cmd->GetName() + "\", so the undo history was cleared.");
+	commandProcessor->ClearCommands();   // frees `cmd`
+	commandProcessor->SetMenuStrings();
+	unsavedBeyondHistory = true;
 }
 
 // History, tab, lock, write and document changes would strand or capture a half-done edit, so end it first.
@@ -1644,7 +1652,7 @@ void MainFrame::offerRecovery() {
 		// and counting the document as unsaved means closing asks about it and
 		// autosave refreshes it even if they never touch a gate.
 		autosaveStore::adopt(entry);
-		recoveredUnsaved = true;
+		unsavedBeyondHistory = true;
 		// One recovery per launch: the next load would delete this adopted snapshot. The rest wait.
 		break;
 	}
@@ -1706,9 +1714,8 @@ bool MainFrame::save(string filename, int format) {
 }
 
 bool MainFrame::fileIsDirty() {
-	// Recovered work counts as unsaved before it is edited at all: the command
-	// stack is empty, but the circuit on screen answers to no file on disk.
-	return commandProcessor->IsDirty() || recoveredUnsaved;
+	// The command stack cannot see recovered work or a history thrown away as broken.
+	return commandProcessor->IsDirty() || unsavedBeyondHistory;
 }
 
 void MainFrame::removeTempFile() {

@@ -26,9 +26,5 @@ bool cmdPasteBlock::Do() {
 
 bool cmdPasteBlock::Undo() {
 
-	for (int i = cmdList.size() - 1; i >= 0; i--) {
-		cmdList[i]->Undo();
-	}
-
-	return true;
+	return undoEach(cmdList);
 }

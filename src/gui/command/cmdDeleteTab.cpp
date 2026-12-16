@@ -50,8 +50,7 @@ cmdDeleteTab::~cmdDeleteTab() {
 }
 
 bool cmdDeleteTab::Do() {
-	cmdList.push(std::unique_ptr<klsCommand>(new cmdDeleteSelection(gCircuit, gCanvas, gates, wires)));
-	cmdList.top()->Do();
+	record(cmdList, new cmdDeleteSelection(gCircuit, gCanvas, gates, wires));
 
 	unsigned int canSize = canvases->size();
 	//canvases->erase(canvases->begin() + canvasID);
@@ -80,11 +79,7 @@ bool cmdDeleteTab::Undo() {
 			canvasBook->SetPageText(i, text);
 		}
 	}
-	while (!(cmdList.empty())) {
-		cmdList.top()->Undo();
-		cmdList.pop();
-	}
-	return true;
+	return undoEach(cmdList);
 }
 
 int cmdDeleteTab::pageToShow(bool isUndo) const {

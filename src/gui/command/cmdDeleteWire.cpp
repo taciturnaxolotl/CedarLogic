@@ -35,11 +35,8 @@ bool cmdDeleteWire::Do() {
 	cmdMoveWire* movewire = new cmdMoveWire(gCircuit, wireIds[0], wire->getSegmentMap(), GLPoint2f(0, 0));
 	cmdList.push(std::unique_ptr<klsCommand>(movewire));
 
-	for (unsigned int j = 0; j < destroyList.size(); j++) {
-		cmdDisconnectWire* disconn = new cmdDisconnectWire(gCircuit, wireIds[0], destroyList[j].gid, destroyList[j].connection, true);
-		cmdList.push(std::unique_ptr<klsCommand>(disconn));
-		disconn->Do();
-	}
+	for (unsigned int j = 0; j < destroyList.size(); j++)
+		record(cmdList, new cmdDisconnectWire(gCircuit, wireIds[0], destroyList[j].gid, destroyList[j].connection, true));
 	gCanvas->removeWire(wireIds[0]);
 	gCircuit->deleteWire(wireIds[0]);
 
@@ -61,12 +58,9 @@ bool cmdDeleteWire::Undo() {
 			new klsMessage::Message_CREATE_WIRE(id)));
 	}
 
-	while (!(cmdList.empty())) {
-		cmdList.top()->Undo();
-		cmdList.pop();
-	}
+	const bool ok = undoEach(cmdList);
 
 	gCanvas->insertWire(gWire);
 
-	return true;
+	return ok;
 }

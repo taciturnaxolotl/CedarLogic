@@ -94,6 +94,7 @@ private:
 	void applyCircuitFile(const cl::CircuitFile &cf);
 	// Rebuild one wire's segment tree from the model and set it on the guiWire.
 	void applyWireShape(const cl::WireInstance &wire);
+	bool wireFitsPage(const vector<IDType> &ids) const;
 	// Write text to a file, setting lastError and returning false on failure.
 	bool writeToFile(const string &filename, const string &text);
 };

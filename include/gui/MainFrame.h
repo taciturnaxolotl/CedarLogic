@@ -237,6 +237,7 @@ private:
 
 	void replaceDocument(const std::function<void()> &replace);
 	void cancelCanvasDrags();
+	void discardBrokenHistory(const wxString &action, wxCommand *cmd);
 	void quiesceEdits();
 	bool anyCanvasBusy() const;
 	void clearDocument();
@@ -306,11 +307,8 @@ private:
 	// Document a recovered snapshot came from, for the Save As default name.
 	// Empty unless this session started by recovering something.
 	string recoveredFrom;
-	// Recovered work that has not been given a home yet. It exists nowhere but in
-	// this window and its snapshot, so it counts as unsaved from the moment it
-	// comes back -- before any edit -- which is what makes closing ask about it
-	// and keeps autosave taking snapshots of it. Cleared once it is saved.
-	bool recoveredUnsaved = false;
+	// Unsaved work the command stack can't show (recovered, or history dropped as broken); cleared by save or new.
+	bool unsavedBeyondHistory = false;
 	// Held for as long as this window has a document open; released on close,
 	// and moved by Save As. Advisory -- see FileLock.h.
 	FileLock documentLock;
