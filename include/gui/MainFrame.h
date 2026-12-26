@@ -229,6 +229,9 @@ public:
 
 	void PreGateDrag();
 
+	// The title block for the current page, holding everything the app knows by itself.
+	cl::render::TitleBlock makeTitleBlock() const;
+
 	//Julian: Added to simplify exporting and copying to clipboard
 	// `lineWeight` thickens every line on top of the resolution multiplier (1 = as on screen).
 	wxBitmap getBitmap(bool withGrid, bool noColor = false, int multiplier = 2, float lineWeight = 1.0f,

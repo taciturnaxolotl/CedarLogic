@@ -243,6 +243,24 @@ endif()
 
 add_test(NAME segaxis_tests COMMAND test_segaxis)
 
+# What an exported image's title block shows and where. Draws into a recording
+# Scene, so it needs no wxWidgets, OpenGL, or Skia.
+add_executable(test_titleblock
+	"${CMAKE_CURRENT_SOURCE_DIR}/test_titleblock.cpp"
+	"${PROJECT_SOURCE_DIR}/src/gui/render/TitleBlock.cpp"
+)
+target_include_directories(test_titleblock PRIVATE
+	"${PROJECT_SOURCE_DIR}/include/gui"
+)
+target_link_libraries(test_titleblock PRIVATE doctest::doctest)
+
+if(ENABLE_SANITIZERS AND NOT MSVC)
+	target_compile_options(test_titleblock PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+	target_link_options(test_titleblock PRIVATE -fsanitize=address,undefined)
+endif()
+
+add_test(NAME titleblock_tests COMMAND test_titleblock)
+
 # Crash-report issue text. Pure string work: no wxWidgets, no platform headers.
 add_executable(test_crashissue
 	"${CMAKE_CURRENT_SOURCE_DIR}/test_crashissue.cpp"

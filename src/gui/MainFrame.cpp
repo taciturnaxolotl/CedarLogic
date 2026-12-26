@@ -1251,8 +1251,8 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	wxCheckBox* titleBlockCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include title block");
 	titleBlockCheck->SetValue(false);
 	mainSizer->Add(titleBlockCheck, 0, wxLEFT | wxRIGHT | wxTOP, 15);
-	auto titleBlock = [titleBlockCheck]() {
-		cl::render::TitleBlock block;
+	auto titleBlock = [this, titleBlockCheck]() {
+		cl::render::TitleBlock block = makeTitleBlock();
 		block.enabled = titleBlockCheck->GetValue();
 		return block;
 	};
@@ -1429,6 +1429,29 @@ void MainFrame::exportCopy(const wxString &caption, int format) {
 void MainFrame::OnCopyToClipboard(wxCommandEvent& event) {
 	// Redirect to unified export dialog
 	OnExportBitmap(event);
+}
+
+cl::render::TitleBlock MainFrame::makeTitleBlock() const {
+	using cl::render::TitleFieldId;
+	cl::render::TitleBlock block;
+	auto add = [&block](TitleFieldId id, const char* label, const wxString& value) {
+		block.add(id, label, value.utf8_string());
+	};
+
+	// Blank values are left out of the image, so "does not apply" is an empty string.
+	add(TitleFieldId::Date, "Date", wxDateTime::Now().Format("%Y-%m-%d %H:%M"));
+	add(TitleFieldId::AppVersion, "CedarLogic version", VERSION_NUMBER());
+	const bool saved = !openedFilename.empty();
+	add(TitleFieldId::FileName, "File", wxFileName(openedFilename).GetFullName());
+	add(TitleFieldId::FileFormat, "File format",
+	    saved ? wxString::Format("CDL v%d", loadedFileFormat) : wxString());
+
+	wxString page;
+	for (size_t i = 0; canvases.size() > 1 && i < canvases.size(); i++)
+		if (canvases[i] == currentCanvas)
+			page = wxString::Format("%d of %d", (int)i + 1, (int)canvases.size());
+	add(TitleFieldId::Page, "Page", page);
+	return block;
 }
 
 wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float lineWeight,

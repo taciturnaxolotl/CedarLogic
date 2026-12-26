@@ -23,9 +23,8 @@
 #ifndef CL_RENDER_RENDERSTYLE_H
 #define CL_RENDER_RENDERSTYLE_H
 
-#include <string>
-
 #include "Scene.h"
+#include "TitleBlock.h"
 
 namespace cl {
 namespace render {
@@ -35,20 +34,6 @@ namespace render {
 enum class WireState { Low, High, HiZ, Unknown, Conflict };
 
 enum class GateKind { Generic, Input, Output, Junction, Label };
-
-// KiCad-style page frame: title, sheet, revision, date, author, sheet N of M.
-struct TitleBlock {
-	bool enabled;
-	std::string title;
-	std::string sheet;
-	std::string revision;
-	std::string date;
-	std::string author;
-	int sheetNumber;
-	int sheetCount;
-	TitleBlock()
-		: enabled(false), sheetNumber(1), sheetCount(1) {}
-};
 
 struct RenderStyle {
 	bool showGrid;        // print: false

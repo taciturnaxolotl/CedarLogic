@@ -251,26 +251,6 @@ void GUICanvas::storeCommand(klsCommand *cmd) {
 	gCircuit->GetCommandProcessor()->Store((wxCommand *)cmd);
 }
 
-// The title block's strip as a share of the image height. A share, not a pixel
-// count, so it looks the same at every export resolution.
-static const float TITLE_BLOCK_HEIGHT = 0.14f;
-
-// Draw the title block's strip along the bottom of a deviceW x deviceH image.
-static void drawTitleBlock(cl::render::Scene& scene, int deviceW, int deviceH,
-                           float stripH) {
-	using namespace cl::render;
-	// Device pixels with y pointing up from the bottom edge: scene.text() expects
-	// y to point up, and would draw upside down otherwise.
-	Transform page;
-	page.d = -1;
-	page.f = (float)deviceH;
-	scene.setViewport(page);
-
-	scene.fillRect(Point(0, 0), Point((float)deviceW, stripH), Color(1, 1, 1));
-	const Point divider[] = { Point(0, stripH), Point((float)deviceW, stripH) };
-	scene.lines(divider, 2, Stroke(Color(0, 0, 0), 1.5f));
-}
-
 // Render the page
 // Render the whole page into the engine-neutral Scene (Workstream G). Fits the
 // circuit's world bounding box into a deviceW x deviceH viewport (y-flipped for a
@@ -295,7 +275,7 @@ void GUICanvas::renderToScene(cl::render::Scene& scene,
 	float worldH = std::max(1e-3f, maxY - minY);
 	// The title block gets its own strip and the circuit is fitted into what is
 	// left above it, so the two never share space.
-	const float stripH = style.titleBlock.enabled ? TITLE_BLOCK_HEIGHT * deviceH : 0.0f;
+	const float stripH = titleBlockHeight(style.titleBlock, deviceH);
 	const float circuitH = (float)deviceH - stripH;
 	float scale = 0.92f * std::min((float)deviceW / worldW,
 	                               circuitH / worldH);
@@ -316,8 +296,8 @@ void GUICanvas::renderToScene(cl::render::Scene& scene,
 	scene.setViewport(t);
 	drawGridInto(scene, style, scale, gMinX, gMinY, gMaxX, gMaxY);
 	// The circuit goes on last, so the strip can never paint over it.
-	if (style.titleBlock.enabled) {
-		drawTitleBlock(scene, deviceW, deviceH, stripH);
+	if (stripH > 0.0f) {
+		drawTitleBlock(scene, style.titleBlock, deviceW, deviceH, measuredTextWidth);
 		scene.setViewport(t);
 	}
 	drawCircuitInto(scene, style);
