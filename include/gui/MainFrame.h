@@ -28,6 +28,7 @@
 #include "threadLogic.h"
 #include "GUICanvas.h"
 #include "FileLock.h"
+#include "render/RenderStyle.h"
 #include "GUICircuit.h"
 //#include "OscopeFrame.h"
 class OscopeFrame;
@@ -183,7 +184,8 @@ public:
 	// built without WITH_SKIA.
 	bool renderToPngSkia(const wxString &path, int width, int height);
 	bool renderToSvgSkia(const wxString &path, int width, int height,
-	                     bool showGrid, bool noColor, float strokeScale = 1.0f);
+	                     bool showGrid, bool noColor, float strokeScale = 1.0f,
+	                     const cl::render::TitleBlock& titleBlock = cl::render::TitleBlock());
 	bool renderToPdfSkia(const wxString &path, int width, int height,
 	                     bool showGrid, bool noColor);
 
@@ -229,7 +231,8 @@ public:
 
 	//Julian: Added to simplify exporting and copying to clipboard
 	// `lineWeight` thickens every line on top of the resolution multiplier (1 = as on screen).
-	wxBitmap getBitmap(bool withGrid, bool noColor = false, int multiplier = 2, float lineWeight = 1.0f);
+	wxBitmap getBitmap(bool withGrid, bool noColor = false, int multiplier = 2, float lineWeight = 1.0f,
+	                   const cl::render::TitleBlock& titleBlock = cl::render::TitleBlock());
 	
 private:
     // helper function - creates a new thread (but doesn't run it)

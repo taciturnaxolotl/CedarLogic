@@ -1247,6 +1247,16 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	gridCheck->SetValue(false);
 	mainSizer->Add(gridCheck, 0, wxLEFT | wxRIGHT, 15);
 
+	// Title block option
+	wxCheckBox* titleBlockCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include title block");
+	titleBlockCheck->SetValue(false);
+	mainSizer->Add(titleBlockCheck, 0, wxLEFT | wxRIGHT | wxTOP, 15);
+	auto titleBlock = [titleBlockCheck]() {
+		cl::render::TitleBlock block;
+		block.enabled = titleBlockCheck->GetValue();
+		return block;
+	};
+
 	// Horizontal sizer for output style and resolution side-by-side
 	mainSizer->AddSpacer(10);
 	wxBoxSizer* optionsSizer = new wxBoxSizer(wxHORIZONTAL);
@@ -1316,7 +1326,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		bool noColor = bwRadio->GetValue();
 
 		// Render at native canvas size (1:1 with what the user sees)
-		wxBitmap bmp = getBitmap(showGrid, noColor, 1, lineWeight());
+		wxBitmap bmp = getBitmap(showGrid, noColor, 1, lineWeight(), titleBlock());
 		wxImage img = bmp.ConvertToImage();
 
 		// Compute logical thumbnail size preserving aspect ratio
@@ -1343,6 +1353,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	// Bind option changes to refresh preview
 	auto onOptionChange = [&](wxCommandEvent&) { updatePreview(); };
 	gridCheck->Bind(wxEVT_CHECKBOX, onOptionChange);
+	titleBlockCheck->Bind(wxEVT_CHECKBOX, onOptionChange);
 	colorRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	bwRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	normalLines->Bind(wxEVT_RADIOBUTTON, onOptionChange);
@@ -1362,7 +1373,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	int multiplier = screen2x->GetValue() ? 2 : (print4x->GetValue() ? 4 : 6);
 
 	// Generate bitmap
-	wxBitmap bitmap = getBitmap(showGrid, useNoColor, multiplier, lineWeight());
+	wxBitmap bitmap = getBitmap(showGrid, useNoColor, multiplier, lineWeight(), titleBlock());
 
 	// Handle action
 	if (result == wxID_APPLY) {
@@ -1390,7 +1401,8 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 				wxSize sz = currentCanvas->GetClientSize();
 				bool success = renderToSvgSkia(path, sz.GetWidth() * multiplier,
 				                               sz.GetHeight() * multiplier,
-				                               showGrid, useNoColor, multiplier * lineWeight());
+				                               showGrid, useNoColor, multiplier * lineWeight(),
+				                               titleBlock());
 				if (!success) {
 					wxMessageBox("Failed to export SVG file.", "Export Error", wxOK | wxICON_ERROR);
 				}
@@ -1419,7 +1431,8 @@ void MainFrame::OnCopyToClipboard(wxCommandEvent& event) {
 	OnExportBitmap(event);
 }
 
-wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float lineWeight) {
+wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float lineWeight,
+                              const cl::render::TitleBlock& titleBlock) {
 	bool gridlineVisible = appConfig().appSettings.gridlineVisible;
 	appConfig().appSettings.gridlineVisible = withGrid;
 	renderMode().doingBitmapExport = true;
@@ -1437,6 +1450,8 @@ wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float
 		cl::render::RenderStyle style = noColor ? cl::render::RenderStyle::print()
 		                                        : cl::render::RenderStyle::screen();
 		style.showGrid = withGrid;
+		// print() turns the title block on; the export dialog decides instead.
+		style.titleBlock = titleBlock;
 		if (!cl::render::skiaRenderToRGB(w, h,
 				[canvas, &style, w, h](cl::render::Scene &scene) {
 					canvas->renderToScene(scene, style, w, h);
@@ -1990,11 +2005,13 @@ static cl::render::RenderStyle exportStyle(bool showGrid, bool noColor) {
 #endif
 
 bool MainFrame::renderToSvgSkia(const wxString &path, int width, int height,
-                                bool showGrid, bool noColor, float strokeScale) {
+                                bool showGrid, bool noColor, float strokeScale,
+                                const cl::render::TitleBlock& titleBlock) {
 #ifdef WITH_SKIA
 	if (currentCanvas == NULL) return false;
 	GUICanvas *canvas = currentCanvas;
 	cl::render::RenderStyle style = exportStyle(showGrid, noColor);
+	style.titleBlock = titleBlock;
 	return cl::render::skiaRenderToSvg(
 		path.ToStdString().c_str(), width, height,
 		[canvas, &style, width, height](cl::render::Scene &scene) {
@@ -2002,6 +2019,7 @@ bool MainFrame::renderToSvgSkia(const wxString &path, int width, int height,
 		}, strokeScale);
 #else
 	(void)path; (void)width; (void)height; (void)showGrid; (void)noColor; (void)strokeScale;
+	(void)titleBlock;
 	return false;
 #endif
 }

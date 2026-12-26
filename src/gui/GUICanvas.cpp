@@ -251,6 +251,26 @@ void GUICanvas::storeCommand(klsCommand *cmd) {
 	gCircuit->GetCommandProcessor()->Store((wxCommand *)cmd);
 }
 
+// The title block's strip as a share of the image height. A share, not a pixel
+// count, so it looks the same at every export resolution.
+static const float TITLE_BLOCK_HEIGHT = 0.14f;
+
+// Draw the title block's strip along the bottom of a deviceW x deviceH image.
+static void drawTitleBlock(cl::render::Scene& scene, int deviceW, int deviceH,
+                           float stripH) {
+	using namespace cl::render;
+	// Device pixels with y pointing up from the bottom edge: scene.text() expects
+	// y to point up, and would draw upside down otherwise.
+	Transform page;
+	page.d = -1;
+	page.f = (float)deviceH;
+	scene.setViewport(page);
+
+	scene.fillRect(Point(0, 0), Point((float)deviceW, stripH), Color(1, 1, 1));
+	const Point divider[] = { Point(0, stripH), Point((float)deviceW, stripH) };
+	scene.lines(divider, 2, Stroke(Color(0, 0, 0), 1.5f));
+}
+
 // Render the page
 // Render the whole page into the engine-neutral Scene (Workstream G). Fits the
 // circuit's world bounding box into a deviceW x deviceH viewport (y-flipped for a
@@ -273,23 +293,34 @@ void GUICanvas::renderToScene(cl::render::Scene& scene,
 
 	float worldW = std::max(1e-3f, maxX - minX);
 	float worldH = std::max(1e-3f, maxY - minY);
+	// The title block gets its own strip and the circuit is fitted into what is
+	// left above it, so the two never share space.
+	const float stripH = style.titleBlock.enabled ? TITLE_BLOCK_HEIGHT * deviceH : 0.0f;
+	const float circuitH = (float)deviceH - stripH;
 	float scale = 0.92f * std::min((float)deviceW / worldW,
-	                               (float)deviceH / worldH);
+	                               circuitH / worldH);
 	float offX = ((float)deviceW - worldW * scale) * 0.5f;
-	float offY = ((float)deviceH - worldH * scale) * 0.5f;
+	float offY = (circuitH - worldH * scale) * 0.5f;
 
 	// world -> device: x' = (x - minX)*scale + offX ; y' = (maxY - y)*scale + offY
 	Transform t;
 	t.a = scale;  t.c = 0;      t.e = -minX * scale + offX;
 	t.b = 0;      t.d = -scale; t.f =  maxY * scale + offY;
 
-	// Visible world rect = the full device rectangle back-projected, so the grid
-	// fills the image the way GL fills the visible viewport.
+	// Visible world rect = the area above the title block back-projected, so the
+	// grid fills it the way GL fills the visible viewport.
 	const float gMinX = minX - offX / scale;
 	const float gMaxX = minX + ((float)deviceW - offX) / scale;
-	const float gMinY = maxY - ((float)deviceH - offY) / scale;
+	const float gMinY = maxY - (circuitH - offY) / scale;
 	const float gMaxY = maxY + offY / scale;
-	drawSceneContents(scene, style, t, scale, gMinX, gMinY, gMaxX, gMaxY);
+	scene.setViewport(t);
+	drawGridInto(scene, style, scale, gMinX, gMinY, gMaxX, gMaxY);
+	// The circuit goes on last, so the strip can never paint over it.
+	if (style.titleBlock.enabled) {
+		drawTitleBlock(scene, deviceW, deviceH, stripH);
+		scene.setViewport(t);
+	}
+	drawCircuitInto(scene, style);
 }
 
 // Draw the grid + wires + gates into `scene` under an already-computed viewport
