@@ -273,30 +273,49 @@ void GUICanvas::renderToScene(cl::render::Scene& scene,
 
 	float worldW = std::max(1e-3f, maxX - minX);
 	float worldH = std::max(1e-3f, maxY - minY);
-	// The title block gets its own strip and the circuit is fitted into what is
-	// left above it, so the two never share space.
-	const float stripH = titleBlockHeight(style.titleBlock, deviceH);
-	const float circuitH = (float)deviceH - stripH;
-	float scale = 0.92f * std::min((float)deviceW / worldW,
-	                               circuitH / worldH);
-	float offX = ((float)deviceW - worldW * scale) * 0.5f;
-	float offY = (circuitH - worldH * scale) * 0.5f;
+	// What each gate and wire covers, so the title block can sit in a corner the
+	// circuit leaves empty. Wires count segment by segment: a long bent wire's
+	// bounding box is mostly empty space.
+	std::vector<Box> parts;
+	if (style.titleBlock.enabled) {
+		auto addPart = [&parts, minX, maxY](klsBBox b) {
+			parts.push_back(Box(b.getLeft() - minX, maxY - b.getTop(),
+			                    b.getRight() - minX, maxY - b.getBottom()));
+		};
+		for (auto it = gateList.begin(); it != gateList.end(); ++it) {
+			if (!it->second) continue;
+			addPart(it->second->getBBox());
+			addPart(it->second->getWorldDrawBBox());   // labels can stick out of the hit box
+		}
+		for (auto it = wireList.begin(); it != wireList.end(); ++it) {
+			if (!it->second) continue;
+			for (const auto& segment : it->second->getSegmentMap()) {
+				klsBBox b;
+				b.addPoint(segment.second.begin);
+				b.addPoint(segment.second.end);
+				addPart(b);
+			}
+		}
+	}
+	const Box blockBox = titleBlockBox(style.titleBlock, deviceW, deviceH);
+	const CircuitFit fit = fitCircuit(worldW, worldH, parts, blockBox, deviceW, deviceH);
+	const float scale = fit.scale, offX = fit.offX, offY = fit.offY;
 
 	// world -> device: x' = (x - minX)*scale + offX ; y' = (maxY - y)*scale + offY
 	Transform t;
 	t.a = scale;  t.c = 0;      t.e = -minX * scale + offX;
 	t.b = 0;      t.d = -scale; t.f =  maxY * scale + offY;
 
-	// Visible world rect = the area above the title block back-projected, so the
-	// grid fills it the way GL fills the visible viewport.
+	// Visible world rect = the full device rectangle back-projected, so the grid
+	// fills the image the way GL fills the visible viewport.
 	const float gMinX = minX - offX / scale;
 	const float gMaxX = minX + ((float)deviceW - offX) / scale;
-	const float gMinY = maxY - (circuitH - offY) / scale;
+	const float gMinY = maxY - ((float)deviceH - offY) / scale;
 	const float gMaxY = maxY + offY / scale;
 	scene.setViewport(t);
 	drawGridInto(scene, style, scale, gMinX, gMinY, gMaxX, gMaxY);
-	// The circuit goes on last, so the strip can never paint over it.
-	if (stripH > 0.0f) {
+	// The circuit goes on last, so the title block can never paint over it.
+	if (!blockBox.empty()) {
 		drawTitleBlock(scene, style.titleBlock, deviceW, deviceH, measuredTextWidth);
 		scene.setViewport(t);
 	}

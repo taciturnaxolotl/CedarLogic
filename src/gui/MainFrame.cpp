@@ -1250,10 +1250,20 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	// Title block option
 	wxCheckBox* titleBlockCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include title block");
 	titleBlockCheck->SetValue(false);
-	mainSizer->Add(titleBlockCheck, 0, wxLEFT | wxRIGHT | wxTOP, 15);
-	auto titleBlock = [this, titleBlockCheck]() {
+	wxChoice* layoutChoice = new wxChoice(&exportDialog, wxID_ANY);
+	layoutChoice->Append("Corner box");
+	layoutChoice->Append("Banner");
+	layoutChoice->SetSelection(0);
+	layoutChoice->Enable(titleBlockCheck->GetValue());
+	wxBoxSizer* titleBlockSizer = new wxBoxSizer(wxHORIZONTAL);
+	titleBlockSizer->Add(titleBlockCheck, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+	titleBlockSizer->Add(layoutChoice, 0, wxALIGN_CENTER_VERTICAL);
+	mainSizer->Add(titleBlockSizer, 0, wxLEFT | wxRIGHT | wxTOP, 15);
+	auto titleBlock = [this, titleBlockCheck, layoutChoice]() {
 		cl::render::TitleBlock block = makeTitleBlock();
 		block.enabled = titleBlockCheck->GetValue();
+		block.layout = layoutChoice->GetSelection() == 0 ? cl::render::TitleBlockLayout::Corner
+		                                                 : cl::render::TitleBlockLayout::Banner;
 		return block;
 	};
 
@@ -1353,7 +1363,11 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	// Bind option changes to refresh preview
 	auto onOptionChange = [&](wxCommandEvent&) { updatePreview(); };
 	gridCheck->Bind(wxEVT_CHECKBOX, onOptionChange);
-	titleBlockCheck->Bind(wxEVT_CHECKBOX, onOptionChange);
+	titleBlockCheck->Bind(wxEVT_CHECKBOX, [&](wxCommandEvent&) {
+		layoutChoice->Enable(titleBlockCheck->GetValue());
+		updatePreview();
+	});
+	layoutChoice->Bind(wxEVT_CHOICE, onOptionChange);
 	colorRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	bwRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	normalLines->Bind(wxEVT_RADIOBUTTON, onOptionChange);
@@ -1439,18 +1453,17 @@ cl::render::TitleBlock MainFrame::makeTitleBlock() const {
 	};
 
 	// Blank values are left out of the image, so "does not apply" is an empty string.
-	add(TitleFieldId::Date, "Date", wxDateTime::Now().Format("%Y-%m-%d %H:%M"));
-	add(TitleFieldId::AppVersion, "CedarLogic version", VERSION_NUMBER());
 	const bool saved = !openedFilename.empty();
 	add(TitleFieldId::FileName, "File", wxFileName(openedFilename).GetFullName());
-	add(TitleFieldId::FileFormat, "File format",
-	    saved ? wxString::Format("CDL v%d", loadedFileFormat) : wxString());
-
 	wxString page;
 	for (size_t i = 0; canvases.size() > 1 && i < canvases.size(); i++)
 		if (canvases[i] == currentCanvas)
 			page = wxString::Format("%d of %d", (int)i + 1, (int)canvases.size());
 	add(TitleFieldId::Page, "Page", page);
+	add(TitleFieldId::Date, "Date", wxDateTime::Now().Format("%Y-%m-%d %H:%M"));
+	add(TitleFieldId::AppVersion, "CedarLogic version", VERSION_NUMBER());
+	add(TitleFieldId::FileFormat, "File format",
+	    saved ? wxString::Format("CDL v%d", loadedFileFormat) : wxString());
 	return block;
 }
 

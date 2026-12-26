@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "render/TitleBlock.h"
@@ -31,6 +32,9 @@ struct RecordingScene : Scene {
 	}
 };
 
+const TitleBlockLayout LAYOUTS[] = { TitleBlockLayout::Corner, TitleBlockLayout::Banner };
+const int SIZES[][2] = { {2576, 1342}, {600, 1400}, {3000, 500} };
+
 TitleBlock blockWith(int count) {
 	TitleBlock block;
 	block.enabled = true;
@@ -56,14 +60,17 @@ TEST_CASE("blank and hidden fields are left out") {
 	CHECK(block.visibleFields().size() == 2);
 }
 
-TEST_CASE("the strip takes no space when there is nothing to draw") {
-	TitleBlock block = blockWith(1);
-	CHECK(titleBlockHeight(block, 1000) == doctest::Approx(140));
-	block.setShown(TitleFieldId::Date, false);
-	CHECK(titleBlockHeight(block, 1000) == 0);
-	block.setShown(TitleFieldId::Date, true);
-	block.enabled = false;
-	CHECK(titleBlockHeight(block, 1000) == 0);
+TEST_CASE("the block takes no space when there is nothing to draw") {
+	for (TitleBlockLayout layout : LAYOUTS) {
+		TitleBlock block = blockWith(1);
+		block.layout = layout;
+		CHECK_FALSE(titleBlockBox(block, 2000, 1000).empty());
+		block.setShown(TitleFieldId::Date, false);
+		CHECK(titleBlockBox(block, 2000, 1000).empty());
+		block.setShown(TitleFieldId::Date, true);
+		block.enabled = false;
+		CHECK(titleBlockBox(block, 2000, 1000).empty());
+	}
 }
 
 TEST_CASE("long text is cut short, on a whole character") {
@@ -73,27 +80,102 @@ TEST_CASE("long text is cut short, on a whole character") {
 	CHECK(fitText("anything", 1, 2, measure) == "");
 }
 
-TEST_CASE("all text stays inside the strip, clear of its neighbours") {
-	const int sizes[][2] = { {2576, 1342}, {600, 1400}, {3000, 500} };
-	for (auto& size : sizes) {
-		for (int count = 1; count <= 12; count++) {
-			CAPTURE(size[0]);
-			CAPTURE(count);
-			const TitleBlock block = blockWith(count);
-			RecordingScene scene;
-			drawTitleBlock(scene, block, size[0], size[1], measure);
-			REQUIRE(scene.texts.size() == (std::size_t)count * 2);
-			const float stripH = titleBlockHeight(block, size[1]);
-			for (std::size_t i = 0; i < scene.texts.size(); i++) {
-				const auto& a = scene.texts[i];
-				const float right = a.at.x + measure(a.text.c_str(), a.height);
-				CHECK(a.at.x >= 0);
-				CHECK(right <= size[0]);
-				CHECK(a.at.y <= stripH);
-				CHECK(a.at.y - a.height >= 0);
-				for (std::size_t j = 0; j < scene.texts.size(); j++) {
-					const auto& b = scene.texts[j];
-					if (b.at.y == a.at.y && b.at.x > a.at.x) CHECK(right < b.at.x);
+TEST_CASE("text stays inside the block, clear of its neighbours") {
+	for (TitleBlockLayout layout : LAYOUTS) {
+		for (auto& size : SIZES) {
+			for (int count = 1; count <= 12; count++) {
+				CAPTURE(size[0]);
+				CAPTURE(count);
+				TitleBlock block = blockWith(count);
+				block.layout = layout;
+				RecordingScene scene;
+				drawTitleBlock(scene, block, size[0], size[1], measure);
+				REQUIRE(scene.texts.size() == (std::size_t)count * 2);
+				const Box box = titleBlockBox(block, size[0], size[1]);
+				CHECK(box.left >= 0);
+				CHECK(box.top > 0);
+				for (const auto& a : scene.texts) {
+					const float right = a.at.x + measure(a.text.c_str(), a.height);
+					CHECK(a.at.x > box.left);
+					CHECK(right < box.right);
+					CHECK(size[1] - a.at.y > box.top);
+					CHECK(size[1] - a.at.y + a.height < box.bottom);
+					for (const auto& b : scene.texts)
+						if (b.at.y == a.at.y && b.at.x > a.at.x) CHECK(right < b.at.x);
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("text is readable once the image fills a page, whatever the window") {
+	const int windows[][2] = { {2576, 1342}, {1600, 1000}, {800, 600}, {700, 700}, {600, 1000} };
+	for (TitleBlockLayout layout : LAYOUTS) {
+		for (auto& window : windows) {
+			for (int resolution : { 1, 4, 6 }) {
+				CAPTURE(window[0]);
+				CAPTURE(resolution);
+				const int w = window[0] * resolution, h = window[1] * resolution;
+				TitleBlock block = blockWith(11);
+				block.layout = layout;
+				RecordingScene scene;
+				drawTitleBlock(scene, block, w, h, measure);
+				// A Letter page inside its margins is 468 x 648 points.
+				const float pointsPerPixel = std::min(468.0f / w, 648.0f / h);
+				for (const auto& t : scene.texts) CHECK(t.height * pointsPerPixel > 4.9f);
+			}
+		}
+	}
+}
+
+TEST_CASE("a circuit that leaves the corner empty keeps its full size") {
+	const Box corner = titleBlockBox(blockWith(4), 2000, 1000);
+	const std::vector<Box> parts = { Box(0, 0, 200, 40), Box(0, 40, 40, 100) };   // an upside-down L
+	const CircuitFit without = fitCircuit(200, 100, parts, Box(), 2000, 1000);
+	const CircuitFit with = fitCircuit(200, 100, parts, corner, 2000, 1000);
+	CHECK(with.scale == without.scale);
+	CHECK(with.offX == without.offX);
+}
+
+TEST_CASE("a circuit already clear of the corner stays centered") {
+	// Tall, so it is just as large beside the box; it should still not be moved there.
+	const Box corner = titleBlockBox(blockWith(4), 2000, 1000);
+	const std::vector<Box> parts = { Box(0, 0, 10, 100) };
+	const CircuitFit without = fitCircuit(10, 100, parts, Box(), 2000, 1000);
+	const CircuitFit with = fitCircuit(10, 100, parts, corner, 2000, 1000);
+	REQUIRE(without.offX + 10 * without.scale < corner.left);
+	CHECK(with.scale == without.scale);
+	CHECK(with.offX == without.offX);
+}
+
+TEST_CASE("no part of a circuit ever touches the block") {
+	// Circuits of several shapes, each filled solid and as a scatter of parts.
+	const float shapes[][2] = { {200, 100}, {30, 300}, {300, 20}, {100, 100}, {1, 1} };
+	for (TitleBlockLayout layout : LAYOUTS) {
+		for (auto& size : SIZES) {
+			for (auto& shape : shapes) {
+				for (int step = 1; step <= 5; step++) {
+					TitleBlock block = blockWith(11);
+					block.layout = layout;
+					const Box box = titleBlockBox(block, size[0], size[1]);
+					std::vector<Box> parts;
+					const float w = shape[0] / 10, h = shape[1] / 10;
+					for (int i = 0; i < 100; i += step)
+						parts.push_back(Box(i % 10 * w, i / 10 * h, (i % 10 + 1) * w, (i / 10 + 1) * h));
+					const CircuitFit fit = fitCircuit(shape[0], shape[1], parts, box, size[0], size[1]);
+					CAPTURE(size[0]);
+					CAPTURE(shape[0]);
+					CAPTURE(step);
+					CHECK(fit.scale > 0);
+					for (const Box& p : parts) {
+						const Box drawn(p.left * fit.scale + fit.offX, p.top * fit.scale + fit.offY,
+						                p.right * fit.scale + fit.offX, p.bottom * fit.scale + fit.offY);
+						CHECK_FALSE(drawn.overlaps(box));
+						CHECK(drawn.left >= 0);
+						CHECK(drawn.top >= 0);
+						CHECK(drawn.right <= size[0]);
+						CHECK(drawn.bottom <= size[1]);
+					}
 				}
 			}
 		}

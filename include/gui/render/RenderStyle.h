@@ -10,7 +10,7 @@
 //             selection; hierarchy by line weight (buses heavier than nets), not
 //             hue; live signal state never reaches paper -- a printout is the
 //             static schematic (topology), not a snapshot of the running sim.
-//             A KiCad-style title block frames the page.
+//             A title block can go with it (see TitleBlock.h).
 //
 // This split is why unifying screen and export is not a recolored screenshot:
 // export has historically printed poorly in black-and-white because meaning was

@@ -1,8 +1,7 @@
-// TitleBlock -- the strip of details (date, file name, ...) under an exported
-// circuit.
+// TitleBlock -- the details (date, file name, ...) drawn beside an exported circuit.
 //
-// The block is a list of fields. The drawing code never asks what a field is, so
-// adding one, or hiding one, never means touching the drawing.
+// The block is a list of fields. The drawing code only knows how wide a field
+// wants to be, so adding one, or hiding one, never means touching the drawing.
 
 #ifndef CL_RENDER_TITLEBLOCK_H
 #define CL_RENDER_TITLEBLOCK_H
@@ -27,10 +26,17 @@ struct TitleField {
 		: id(id_), label(label_), value(value_), shown(true) {}
 };
 
+// How the block looks. Both show the same fields by the same rules.
+enum class TitleBlockLayout {
+	Corner,   // a compact ruled box in the bottom right corner
+	Banner    // a plain strip along the bottom
+};
+
 struct TitleBlock {
 	bool enabled;
+	TitleBlockLayout layout;
 	std::vector<TitleField> fields;   // drawn in this order
-	TitleBlock() : enabled(false) {}
+	TitleBlock() : enabled(false), layout(TitleBlockLayout::Corner) {}
 
 	void add(TitleFieldId id, const std::string& label, const std::string& value) {
 		fields.push_back(TitleField(id, label, value));
@@ -49,12 +55,34 @@ typedef float (*MeasureText)(const char* utf8, float pixelHeight);
 std::string fitText(const std::string& text, float pixelHeight, float maxWidth,
                     MeasureText measure);
 
-// Height of the strip in an image deviceH tall. 0 when there is nothing to draw,
-// so the circuit gets the whole image back.
-float titleBlockHeight(const TitleBlock& block, int deviceH);
+// A rectangle with y pointing down, as in an image.
+struct Box {
+	float left, top, right, bottom;
+	Box() : left(0), top(0), right(0), bottom(0) {}
+	Box(float l, float t, float r, float b) : left(l), top(t), right(r), bottom(b) {}
+	bool empty() const { return right <= left || bottom <= top; }
+	bool overlaps(const Box& o) const {
+		return left < o.right && o.left < right && top < o.bottom && o.top < bottom;
+	}
+};
 
-// Draw the strip along the bottom of a deviceW x deviceH image. Changes the
-// scene's viewport; the caller sets its own again afterwards.
+// Where the block goes in a deviceW x deviceH image. Empty when there is nothing
+// to draw.
+Box titleBlockBox(const TitleBlock& block, int deviceW, int deviceH);
+
+// Where to draw the circuit: a point p in it lands on p * scale + offset.
+struct CircuitFit {
+	float scale, offX, offY;
+};
+
+// Fit a circuit circuitW x circuitH in size into the image, as large as it goes
+// without any of `parts` (its gates and wires, measured from the circuit's top
+// left corner) touching `block`.
+CircuitFit fitCircuit(float circuitW, float circuitH, const std::vector<Box>& parts,
+                      const Box& block, int deviceW, int deviceH);
+
+// Draw the block at titleBlockBox(). Changes the scene's viewport; the caller sets
+// its own again afterwards.
 void drawTitleBlock(Scene& scene, const TitleBlock& block, int deviceW, int deviceH,
                     MeasureText measure);
 

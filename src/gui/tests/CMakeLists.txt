@@ -243,7 +243,7 @@ endif()
 
 add_test(NAME segaxis_tests COMMAND test_segaxis)
 
-# What an exported image's title block shows and where. Draws into a recording
+# What an exported image's title block shows and how the circuit keeps clear of it. Draws into a recording
 # Scene, so it needs no wxWidgets, OpenGL, or Skia.
 add_executable(test_titleblock
 	"${CMAKE_CURRENT_SOURCE_DIR}/test_titleblock.cpp"
