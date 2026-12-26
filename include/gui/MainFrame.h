@@ -229,8 +229,11 @@ public:
 
 	void PreGateDrag();
 
-	// The title block for the current page, holding everything the app knows by itself.
+	// The title block for the current page: what the user typed in the export dialog
+	// and what the app knows by itself.
 	cl::render::TitleBlock makeTitleBlock() const;
+	// The current page's name in the title block, until the user types another.
+	wxString suggestedCircuitName() const;
 
 	//Julian: Added to simplify exporting and copying to clipboard
 	// `lineWeight` thickens every line on top of the resolution multiplier (1 = as on screen).
@@ -319,6 +322,10 @@ private:
 	// and moved by Save As. Advisory -- see FileLock.h.
 	FileLock documentLock;
 	
+	// Who made the circuit, for the title block. The same on every page.
+	wxString authorName;
+	wxString courseName;
+
 	wxSlider* timeStepModSlider;
 	wxStaticText* timeStepModVal;
 	PaletteFrame* gatePalette;

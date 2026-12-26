@@ -25,13 +25,15 @@ static const float PAGE_HEIGHT = 648.0f;
 // The most of the image the block may take. Only an odd image, such as a very
 // flat one, gets this far; there the text gives way before the circuit does.
 static const float MAX_WIDTH_SHARE = 0.9f;
-static const float MAX_HEIGHT_SHARE = 0.45f;
+static const float MAX_HEIGHT_SHARE = 0.5f;
 
-// The banner puts up to this many fields in one row, and uses two beyond it.
-static const std::size_t MAX_FIELDS_IN_ONE_ROW = 6;
+// Fields are laid out in columns; see columnsFor(). The corner box is this many
+// across. The banner is wider, so it gets more of about the same size.
+static const int CORNER_COLUMNS = 12;
+static const int MAX_BANNER_COLUMNS = 24;
 
-// The corner box is this many columns across; see columnsFor().
-static const int CORNER_COLUMNS = 6;
+// Notes may run to this many lines; every other field gets one.
+static const std::size_t MAX_NOTES_LINES = 3;
 
 void TitleBlock::setShown(TitleFieldId id, bool shown) {
 	for (TitleField& field : fields)
@@ -60,77 +62,150 @@ std::string fitText(const std::string& text, float pixelHeight, float maxWidth,
 	return "";
 }
 
+std::vector<std::string> wrapText(const std::string& text, float pixelHeight, float maxWidth,
+                                  std::size_t maxLines, MeasureText measure) {
+	// Line breaks and runs of spaces all become one space.
+	std::string rest;
+	for (char c : text) {
+		const bool space = c == ' ' || c == '\n' || c == '\r' || c == '\t';
+		if (!space) rest += c;
+		else if (!rest.empty() && rest.back() != ' ') rest += ' ';
+	}
+	if (!rest.empty() && rest.back() == ' ') rest.pop_back();
+
+	std::vector<std::string> lines;
+	while (true) {
+		rest.erase(0, rest.find_first_not_of(' '));
+		if (rest.empty()) return lines;
+		if (lines.size() + 1 == maxLines || measure(rest.c_str(), pixelHeight) <= maxWidth) {
+			lines.push_back(fitText(rest, pixelHeight, maxWidth, measure));
+			return lines;
+		}
+		// The most whole words that fit, or as much as fits of a word too long for a line.
+		std::size_t words = 0, characters = 0;
+		for (std::size_t end = 1; end <= rest.size(); end++) {
+			if (end < rest.size() && ((unsigned char)rest[end] & 0xC0) == 0x80) continue;
+			if (measure(rest.substr(0, end).c_str(), pixelHeight) > maxWidth) break;
+			characters = end;
+			if (end == rest.size() || rest[end] == ' ') words = end;
+		}
+		const std::size_t cut = words > 0 ? words : characters;
+		if (cut == 0) return lines;   // not even one character fits
+		lines.push_back(rest.substr(0, cut));
+		rest.erase(0, cut);
+	}
+}
+
 // How many of the image's pixels make a point, once it fills the page.
 static float pixelsPerPoint(int deviceW, int deviceH) {
 	return std::max(deviceW / PAGE_WIDTH, deviceH / PAGE_HEIGHT);
 }
 
-// How much of the corner box's width a field asks for.
+// How many columns a field asks for. Each is about 17 points wide.
 static int columnsFor(TitleFieldId id) {
 	switch (id) {
-		case TitleFieldId::FileName: return 4;
-		default:                     return 2;
+		case TitleFieldId::Notes:      return 12;
+		case TitleFieldId::Circuit:    return 8;
+		case TitleFieldId::FileName:   return 8;
+		case TitleFieldId::Name:       return 6;
+		case TitleFieldId::Course:     return 6;
+		case TitleFieldId::Status:     return 4;
+		case TitleFieldId::Page:       return 4;
+		case TitleFieldId::Date:       return 4;
+		case TitleFieldId::Revision:   return 3;
+		case TitleFieldId::AppVersion: return 3;
+		case TitleFieldId::FileFormat: return 2;
 	}
+	return 4;
 }
 
-// Fill rows from the left, starting a new one when a field no longer fits.
-static std::vector<std::vector<TitleField>> cornerRows(const std::vector<TitleField>& fields) {
-	std::vector<std::vector<TitleField>> rows;
-	int used = CORNER_COLUMNS;
-	for (const TitleField& field : fields) {
-		const int columns = columnsFor(field.id);
-		if (used + columns > CORNER_COLUMNS) {
-			rows.push_back(std::vector<TitleField>());
-			used = 0;
+// Where everything goes, in points from the block's top left corner.
+struct Cell {
+	std::string label;
+	std::vector<std::string> lines;   // the value
+	float left, width;
+};
+struct Row {
+	std::vector<Cell> cells;
+	float top, height;
+};
+struct Layout {
+	std::vector<Row> rows;
+	float width, height;
+	float padding;   // around the text in each cell
+	float scale;     // pixels per point
+	Layout() : width(0), height(0), padding(0), scale(0) {}
+};
+
+static Layout layOut(const TitleBlock& block, int deviceW, int deviceH, MeasureText measure) {
+	Layout out;
+	const std::vector<TitleField> fields = block.visibleFields();
+	if (!block.enabled || fields.empty()) return out;
+
+	const bool corner = block.layout == TitleBlockLayout::Corner;
+	out.scale = pixelsPerPoint(deviceW, deviceH);
+	out.padding = corner ? CORNER_PADDING : BANNER_PADDING;
+	out.width = corner ? CORNER_WIDTH : deviceW / out.scale;
+	int columns = CORNER_COLUMNS;
+	if (!corner) {
+		const int fit = (int)(out.width * CORNER_COLUMNS / CORNER_WIDTH);
+		columns = std::min(std::max(fit, CORNER_COLUMNS), MAX_BANNER_COLUMNS);
+	}
+
+	// Fill rows from the left, starting a new one when a field no longer fits.
+	for (std::size_t i = 0; i < fields.size(); ) {
+		std::size_t end = i;
+		int used = 0;
+		while (end < fields.size() && used + columnsFor(fields[end].id) <= columns)
+			used += columnsFor(fields[end++].id);
+
+		Row row;
+		row.top = out.height;
+		std::size_t mostLines = 1;
+		float left = 0;
+		for (; i < end; i++) {
+			Cell cell;
+			cell.left = left;
+			// Columns nobody asked for are shared out, so no space is left empty.
+			cell.width = out.width * columnsFor(fields[i].id) / used;
+			const float textW = cell.width - 2 * out.padding;
+			const std::size_t maxLines = fields[i].id == TitleFieldId::Notes ? MAX_NOTES_LINES : 1;
+			cell.label = fitText(fields[i].label, LABEL_HEIGHT, textW, measure);
+			cell.lines = wrapText(fields[i].value, VALUE_HEIGHT, textW, maxLines, measure);
+			mostLines = std::max(mostLines, cell.lines.size());
+			left += cell.width;
+			row.cells.push_back(cell);
 		}
-		rows.back().push_back(field);
-		used += columns;
+		row.height = 2 * out.padding + LABEL_HEIGHT + mostLines * (LINE_GAP + VALUE_HEIGHT);
+		out.height += row.height;
+		out.rows.push_back(row);
 	}
-	return rows;
-}
 
-static std::vector<std::vector<TitleField>> bannerRows(const std::vector<TitleField>& fields) {
-	const std::size_t rows = fields.size() > MAX_FIELDS_IN_ONE_ROW ? 2 : 1;
-	const std::size_t perRow = (fields.size() + rows - 1) / rows;
-	std::vector<std::vector<TitleField>> result;
-	for (std::size_t i = 0; i < fields.size(); i++) {
-		if (i % perRow == 0) result.push_back(std::vector<TitleField>());
-		result.back().push_back(fields[i]);
+	// Scale it all down if it would take over the image.
+	float scale = std::min(out.scale, MAX_HEIGHT_SHARE * deviceH / out.height);
+	if (corner) scale = std::min(scale, MAX_WIDTH_SHARE * deviceW / out.width);
+	if (!corner && scale < out.scale) {   // the banner still reaches across
+		const float stretch = out.scale / scale;
+		out.width *= stretch;
+		for (Row& row : out.rows)
+			for (Cell& cell : row.cells) { cell.left *= stretch; cell.width *= stretch; }
 	}
-	return result;
+	out.scale = scale;
+	return out;
 }
 
-static std::vector<std::vector<TitleField>> layoutRows(const TitleBlock& block) {
-	return block.layout == TitleBlockLayout::Corner ? cornerRows(block.visibleFields())
-	                                                : bannerRows(block.visibleFields());
-}
-
-static float rowPadding(const TitleBlock& block) {
-	return block.layout == TitleBlockLayout::Corner ? CORNER_PADDING : BANNER_PADDING;
-}
-
-static float rowHeight(const TitleBlock& block) {
-	return LABEL_HEIGHT + LINE_GAP + VALUE_HEIGHT + 2 * rowPadding(block);
-}
-
-// pixelsPerPoint(), reduced if the block would otherwise take over the image.
-static float blockScale(const TitleBlock& block, int deviceW, int deviceH) {
-	const float blockH = rowHeight(block) * layoutRows(block).size();
-	float scale = std::min(pixelsPerPoint(deviceW, deviceH), MAX_HEIGHT_SHARE * deviceH / blockH);
-	if (block.layout == TitleBlockLayout::Corner)
-		scale = std::min(scale, MAX_WIDTH_SHARE * deviceW / CORNER_WIDTH);
-	return scale;
-}
-
-Box titleBlockBox(const TitleBlock& block, int deviceW, int deviceH) {
-	if (!block.enabled || block.visibleFields().empty()) return Box();
-	const float scale = blockScale(block, deviceW, deviceH);
-	const float h = rowHeight(block) * layoutRows(block).size() * scale;
+static Box boxFor(const TitleBlock& block, const Layout& layout, int deviceW, int deviceH) {
+	if (layout.rows.empty()) return Box();
+	const float h = layout.height * layout.scale;
 	if (block.layout == TitleBlockLayout::Banner)
 		return Box(0, deviceH - h, (float)deviceW, (float)deviceH);
-	const float right = deviceW - EDGE_GAP * scale;
-	const float bottom = deviceH - EDGE_GAP * scale;
-	return Box(right - CORNER_WIDTH * scale, bottom - h, right, bottom);
+	const float right = deviceW - EDGE_GAP * layout.scale;
+	const float bottom = deviceH - EDGE_GAP * layout.scale;
+	return Box(right - layout.width * layout.scale, bottom - h, right, bottom);
+}
+
+Box titleBlockBox(const TitleBlock& block, int deviceW, int deviceH, MeasureText measure) {
+	return boxFor(block, layOut(block, deviceW, deviceH, measure), deviceW, deviceH);
 }
 
 // The circuit centered in the area areaW x areaH, with a little room around it.
@@ -190,7 +265,8 @@ static void drawRule(Scene& scene, Point a, Point b, float width) {
 
 void drawTitleBlock(Scene& scene, const TitleBlock& block, int deviceW, int deviceH,
                     MeasureText measure) {
-	const Box box = titleBlockBox(block, deviceW, deviceH);
+	const Layout layout = layOut(block, deviceW, deviceH, measure);
+	const Box box = boxFor(block, layout, deviceW, deviceH);
 	if (box.empty()) return;
 
 	// Device pixels with y pointing up from the bottom edge: scene.text() expects
@@ -204,37 +280,24 @@ void drawTitleBlock(Scene& scene, const TitleBlock& block, int deviceW, int devi
 	const bool ruled = block.layout == TitleBlockLayout::Corner;
 	scene.fillRect(Point(box.left, bottom), Point(box.right, top), Color(1, 1, 1));
 
-	const float scale = blockScale(block, deviceW, deviceH);
+	const float scale = layout.scale;
 	const float rule = std::max(1.0f, RULE_WIDTH * scale);   // never thinner than a pixel
-	const float labelH = LABEL_HEIGHT * scale;
-	const float valueH = VALUE_HEIGHT * scale;
-	const float padding = rowPadding(block) * scale;
-	const std::vector<std::vector<TitleField>> rows = layoutRows(block);
-	const float rowH = (top - bottom) / rows.size();
-
-	for (std::size_t r = 0; r < rows.size(); r++) {
-		const float rowTop = top - r * rowH;
-		if (r == 0 || ruled)
+	for (const Row& row : layout.rows) {
+		const float rowTop = top - row.top * scale;
+		if (row.top == 0 || ruled)
 			drawRule(scene, Point(box.left, rowTop), Point(box.right, rowTop), rule);
-
-		// A row's fields share its full width, so no space is left empty.
-		int total = 0;
-		for (const TitleField& field : rows[r]) total += ruled ? columnsFor(field.id) : 1;
-		float left = box.left;
-		for (std::size_t i = 0; i < rows[r].size(); i++) {
-			const TitleField& field = rows[r][i];
-			const float width = (box.right - box.left) * (ruled ? columnsFor(field.id) : 1) / total;
-			if (ruled && i > 0)
-				drawRule(scene, Point(left, rowTop), Point(left, rowTop - rowH), rule);
-			const float maxW = width - 2 * padding;
-			const std::string label = fitText(field.label, labelH, maxW, measure);
-			const std::string value = fitText(field.value, valueH, maxW, measure);
-			const float textTop = rowTop - padding;
-			scene.text(Point(left + padding, textTop), label.c_str(), labelH,
-			           Color(0.4f, 0.4f, 0.4f));
-			scene.text(Point(left + padding, textTop - labelH - LINE_GAP * scale), value.c_str(),
-			           valueH, Color(0, 0, 0));
-			left += width;
+		for (const Cell& cell : row.cells) {
+			const float left = box.left + cell.left * scale;
+			if (ruled && cell.left > 0)
+				drawRule(scene, Point(left, rowTop), Point(left, rowTop - row.height * scale), rule);
+			const float x = left + layout.padding * scale;
+			float y = rowTop - layout.padding * scale;
+			scene.text(Point(x, y), cell.label.c_str(), LABEL_HEIGHT * scale, Color(0.4f, 0.4f, 0.4f));
+			y -= (LABEL_HEIGHT + LINE_GAP) * scale;
+			for (const std::string& line : cell.lines) {
+				scene.text(Point(x, y), line.c_str(), VALUE_HEIGHT * scale, Color(0, 0, 0));
+				y -= (VALUE_HEIGHT + LINE_GAP) * scale;
+			}
 		}
 	}
 	if (ruled) {   // the top line is already there, from the first row

@@ -15,7 +15,10 @@ namespace cl {
 namespace render {
 
 // Names a field in code, so it can be found and hidden without comparing labels.
-enum class TitleFieldId { Date, AppVersion, FileName, FileFormat, Page };
+enum class TitleFieldId {
+	Name, Course, Circuit, Status, Notes,                    // typed in by the user
+	FileName, Page, Revision, Date, AppVersion, FileFormat
+};
 
 struct TitleField {
 	TitleFieldId id;
@@ -55,6 +58,11 @@ typedef float (*MeasureText)(const char* utf8, float pixelHeight);
 std::string fitText(const std::string& text, float pixelHeight, float maxWidth,
                     MeasureText measure);
 
+// `text` split between words into at most maxLines lines no wider than maxWidth.
+// What does not fit is cut short with "..." at the end of the last one.
+std::vector<std::string> wrapText(const std::string& text, float pixelHeight, float maxWidth,
+                                  std::size_t maxLines, MeasureText measure);
+
 // A rectangle with y pointing down, as in an image.
 struct Box {
 	float left, top, right, bottom;
@@ -68,7 +76,7 @@ struct Box {
 
 // Where the block goes in a deviceW x deviceH image. Empty when there is nothing
 // to draw.
-Box titleBlockBox(const TitleBlock& block, int deviceW, int deviceH);
+Box titleBlockBox(const TitleBlock& block, int deviceW, int deviceH, MeasureText measure);
 
 // Where to draw the circuit: a point p in it lands on p * scale + offset.
 struct CircuitFit {

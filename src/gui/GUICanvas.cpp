@@ -116,6 +116,7 @@ void GUICanvas::addPointerObjects() {
 }
 
 void GUICanvas::clearCircuit() {
+	pageDetails = PageDetails();
 	// A paste, preview gate or wire-segment drag would otherwise outlive the circuit it points into.
 	if (isBusy()) cancelDrag();
 	selectedGates.clear();
@@ -297,7 +298,7 @@ void GUICanvas::renderToScene(cl::render::Scene& scene,
 			}
 		}
 	}
-	const Box blockBox = titleBlockBox(style.titleBlock, deviceW, deviceH);
+	const Box blockBox = titleBlockBox(style.titleBlock, deviceW, deviceH, measuredTextWidth);
 	const CircuitFit fit = fitCircuit(worldW, worldH, parts, blockBox, deviceW, deviceH);
 	const float scale = fit.scale, offX = fit.offX, offY = fit.offY;
 

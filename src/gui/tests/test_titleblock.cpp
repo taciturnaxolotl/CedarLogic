@@ -42,7 +42,11 @@ const int SIZES[][2] = { {2576, 1342}, {600, 1400}, {3000, 500} };
 TitleBlock blockWith(int count) {
 	TitleBlock block;
 	block.enabled = true;
-	for (int i = 0; i < count; i++) block.add(TitleFieldId::Date, "Label", "A fairly long value");
+	const TitleFieldId ids[] = {   // in the order the app adds them
+		TitleFieldId::Name, TitleFieldId::Course, TitleFieldId::Circuit, TitleFieldId::Status,
+		TitleFieldId::Notes, TitleFieldId::FileName, TitleFieldId::Page, TitleFieldId::Revision,
+		TitleFieldId::Date, TitleFieldId::AppVersion, TitleFieldId::FileFormat };
+	for (int i = 0; i < count; i++) block.add(ids[i % 11], "Label", "A fairly long value");
 	return block;
 }
 
@@ -68,12 +72,12 @@ TEST_CASE("the block takes no space when there is nothing to draw") {
 	for (TitleBlockLayout layout : LAYOUTS) {
 		TitleBlock block = blockWith(1);
 		block.layout = layout;
-		CHECK_FALSE(titleBlockBox(block, 2000, 1000).empty());
-		block.setShown(TitleFieldId::Date, false);
-		CHECK(titleBlockBox(block, 2000, 1000).empty());
-		block.setShown(TitleFieldId::Date, true);
+		CHECK_FALSE(titleBlockBox(block, 2000, 1000, measure).empty());
+		block.setShown(TitleFieldId::Name, false);
+		CHECK(titleBlockBox(block, 2000, 1000, measure).empty());
+		block.setShown(TitleFieldId::Name, true);
 		block.enabled = false;
-		CHECK(titleBlockBox(block, 2000, 1000).empty());
+		CHECK(titleBlockBox(block, 2000, 1000, measure).empty());
 	}
 }
 
@@ -82,6 +86,33 @@ TEST_CASE("long text is cut short, on a whole character") {
 	CHECK(fitText("much too long", 1, 8, measure) == "much ...");
 	CHECK(fitText("abc\xC3\xA9\xC3\xA9\xC3\xA9", 1, 7, measure) == "abc...");
 	CHECK(fitText("anything", 1, 2, measure) == "");
+}
+
+TEST_CASE("notes wrap between words and give up after the last line") {
+	typedef std::vector<std::string> Lines;
+	CHECK(wrapText("one two three", 1, 20, 3, measure) == Lines{"one two three"});
+	CHECK(wrapText("one two three", 1, 7, 3, measure) == Lines{"one two", "three"});
+	CHECK(wrapText("one\ntwo  three\n", 1, 5, 3, measure) == Lines{"one", "two", "three"});
+	CHECK(wrapText("one two three four", 1, 5, 2, measure) == Lines{"one", "tw..."});
+	CHECK(wrapText("abcdefgh", 1, 3, 3, measure) == Lines{"abc", "def", "gh"});
+	CHECK(wrapText("ab\xC3\xA9\xC3\xA9", 1, 3, 9, measure) == Lines{"ab", "\xC3\xA9", "\xC3\xA9"});
+	CHECK(wrapText("   ", 1, 5, 3, measure).empty());
+}
+
+TEST_CASE("longer notes make the block taller, up to a point") {
+	auto heightWith = [](const std::string& notes) {
+		TitleBlock block;
+		block.enabled = true;
+		block.add(TitleFieldId::Notes, "Notes", notes);
+		const Box box = titleBlockBox(block, 2000, 1500, measure);
+		return box.bottom - box.top;
+	};
+	const std::string sentence = "The carry out is wrong. ";
+	CHECK(heightWith(sentence + sentence) > heightWith("Short"));
+	std::string longer, longest;
+	for (int i = 0; i < 20; i++) longer += sentence;
+	for (int i = 0; i < 200; i++) longest += sentence;
+	CHECK(heightWith(longest) == heightWith(longer));
 }
 
 TEST_CASE("text stays inside the block, clear of its neighbours") {
@@ -94,8 +125,8 @@ TEST_CASE("text stays inside the block, clear of its neighbours") {
 				block.layout = layout;
 				RecordingScene scene;
 				drawTitleBlock(scene, block, size[0], size[1], measure);
-				REQUIRE(scene.texts.size() == (std::size_t)count * 2);
-				const Box box = titleBlockBox(block, size[0], size[1]);
+				REQUIRE(scene.texts.size() >= (std::size_t)count * 2);   // more if notes wrap
+				const Box box = titleBlockBox(block, size[0], size[1], measure);
 				CHECK(box.left >= 0);
 				CHECK(box.top > 0);
 				for (const auto& a : scene.texts) {
@@ -152,7 +183,7 @@ TEST_CASE("lines are equally thin on the page at every resolution") {
 }
 
 TEST_CASE("a circuit that leaves the corner empty keeps its full size") {
-	const Box corner = titleBlockBox(blockWith(4), 2000, 1000);
+	const Box corner = titleBlockBox(blockWith(4), 2000, 1000, measure);
 	const std::vector<Box> parts = { Box(0, 0, 200, 40), Box(0, 40, 40, 100) };   // an upside-down L
 	const CircuitFit without = fitCircuit(200, 100, parts, Box(), 2000, 1000);
 	const CircuitFit with = fitCircuit(200, 100, parts, corner, 2000, 1000);
@@ -162,7 +193,7 @@ TEST_CASE("a circuit that leaves the corner empty keeps its full size") {
 
 TEST_CASE("a circuit already clear of the corner stays centered") {
 	// Tall, so it is just as large beside the box; it should still not be moved there.
-	const Box corner = titleBlockBox(blockWith(4), 2000, 1000);
+	const Box corner = titleBlockBox(blockWith(4), 2000, 1000, measure);
 	const std::vector<Box> parts = { Box(0, 0, 10, 100) };
 	const CircuitFit without = fitCircuit(10, 100, parts, Box(), 2000, 1000);
 	const CircuitFit with = fitCircuit(10, 100, parts, corner, 2000, 1000);
@@ -180,7 +211,7 @@ TEST_CASE("no part of a circuit ever touches the block") {
 				for (int step = 1; step <= 5; step++) {
 					TitleBlock block = blockWith(11);
 					block.layout = layout;
-					const Box box = titleBlockBox(block, size[0], size[1]);
+					const Box box = titleBlockBox(block, size[0], size[1], measure);
 					std::vector<Box> parts;
 					const float w = shape[0] / 10, h = shape[1] / 10;
 					for (int i = 0; i < 100; i += step)

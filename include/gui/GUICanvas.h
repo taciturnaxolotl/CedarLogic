@@ -114,6 +114,17 @@ enum DragState {
 // Engine-neutral rendering seam (Workstream G); defined in gui/render/.
 namespace cl { namespace render { class Scene; struct RenderStyle; struct Transform; } }
 
+// What the user says about the circuit on one page, for an exported image's title
+// block. Lives as long as the page does; it is not saved in the circuit file.
+enum class CircuitStatus { Unset, Working, NotWorking, NotTested };
+struct PageDetails {
+	wxString circuitName;
+	bool circuitNameEdited = false;   // false: use the suggested name, not circuitName
+	CircuitStatus status = CircuitStatus::Unset;
+	wxString notes;
+	wxString revision;
+};
+
 // Class GUICanvas, inherits from klsGLCanvas for basic scroll/zoom/viewport functionality
 //		all event handling is passed to this subclass in GL coordinates.
 //		GUICanvas handles all gate and wire manipulation.
@@ -153,6 +164,8 @@ public:
 	
 	// Clears the page
 	void clearCircuit();
+
+	PageDetails pageDetails;
 	
 	// Deletes the currently selected gates and wires
 	void deleteSelection();

@@ -1259,6 +1259,63 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	titleBlockSizer->Add(titleBlockCheck, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
 	titleBlockSizer->Add(layoutChoice, 0, wxALIGN_CENTER_VERTICAL);
 	mainSizer->Add(titleBlockSizer, 0, wxLEFT | wxRIGHT | wxTOP, 15);
+
+	// What the title block says about the circuit; only there while it is wanted.
+	PageDetails& details = currentCanvas->pageDetails;
+	const wxString suggestedName = suggestedCircuitName();
+	auto textBox = [&exportDialog](const wxString& value, const wxString& hint, long style = 0) {
+		wxTextCtrl* box = new wxTextCtrl(&exportDialog, wxID_ANY, value, wxDefaultPosition,
+		                                 wxDefaultSize, style);
+		if (style == 0) box->SetHint(hint);   // hints only work in one-line boxes
+		return box;
+	};
+	wxTextCtrl* nameBox = textBox(authorName, "");
+	wxTextCtrl* courseBox = textBox(courseName, "Optional");
+	wxTextCtrl* circuitBox = textBox(details.circuitNameEdited ? details.circuitName : suggestedName,
+	                                 "Homework and problem number");
+	wxChoice* statusChoice = new wxChoice(&exportDialog, wxID_ANY);
+	for (const char* choice : { "Choose...", "Working", "Not working", "Not tested" })   // as in CircuitStatus
+		statusChoice->Append(choice);
+	statusChoice->SetSelection((int)details.status);
+	wxTextCtrl* revisionBox = textBox(details.revision, "Optional");
+	wxTextCtrl* notesBox = textBox(details.notes, "", wxTE_MULTILINE);
+	notesBox->SetMinSize(wxSize(-1, exportDialog.GetCharHeight() * 3));
+	wxStaticText* notesLabel = new wxStaticText(&exportDialog, wxID_ANY, "");
+	auto updateNotesLabel = [notesLabel, statusChoice]() {
+		notesLabel->SetLabel(statusChoice->GetSelection() == (int)CircuitStatus::NotWorking
+		                     ? "Notes: what doesn't work, and why?" : "Notes (optional)");
+	};
+	updateNotesLabel();
+
+	wxFlexGridSizer* detailsGrid = new wxFlexGridSizer(4, 6, 10);
+	detailsGrid->AddGrowableCol(1, 1);
+	detailsGrid->AddGrowableCol(3, 1);
+	auto addDetail = [&exportDialog, detailsGrid](const char* label, wxWindow* control) {
+		detailsGrid->Add(new wxStaticText(&exportDialog, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
+		detailsGrid->Add(control, 1, wxEXPAND);
+	};
+	addDetail("Name", nameBox);
+	addDetail("Course", courseBox);
+	addDetail("Circuit", circuitBox);
+	addDetail("Status", statusChoice);
+	addDetail("Revision", revisionBox);
+	wxBoxSizer* detailsSizer = new wxBoxSizer(wxVERTICAL);
+	detailsSizer->Add(detailsGrid, 0, wxEXPAND);
+	detailsSizer->Add(notesLabel, 0, wxTOP, 8);
+	detailsSizer->Add(notesBox, 0, wxEXPAND | wxTOP, 4);
+	mainSizer->Add(detailsSizer, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 15);
+
+	// Keep what is typed as it is typed, so it is still there next time.
+	auto storeDetails = [&, nameBox, courseBox, circuitBox, statusChoice, revisionBox, notesBox]() {
+		authorName = nameBox->GetValue();
+		courseName = courseBox->GetValue();
+		details.circuitName = circuitBox->GetValue();
+		details.circuitNameEdited = details.circuitName != suggestedName;
+		details.status = (CircuitStatus)statusChoice->GetSelection();
+		details.revision = revisionBox->GetValue();
+		details.notes = notesBox->GetValue();
+	};
+
 	auto titleBlock = [this, titleBlockCheck, layoutChoice]() {
 		cl::render::TitleBlock block = makeTitleBlock();
 		block.enabled = titleBlockCheck->GetValue();
@@ -1365,20 +1422,39 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	gridCheck->Bind(wxEVT_CHECKBOX, onOptionChange);
 	titleBlockCheck->Bind(wxEVT_CHECKBOX, [&](wxCommandEvent&) {
 		layoutChoice->Enable(titleBlockCheck->GetValue());
+		mainSizer->Show(detailsSizer, titleBlockCheck->GetValue());
 		updatePreview();
+		exportDialog.Fit();
 	});
 	layoutChoice->Bind(wxEVT_CHOICE, onOptionChange);
+
+	// Redraw once typing pauses: a big circuit is too slow to redraw at every key.
+	wxTimer previewTimer;
+	previewTimer.Bind(wxEVT_TIMER, [&](wxTimerEvent&) { updatePreview(); });
+	auto onDetailChange = [&](wxCommandEvent&) {
+		storeDetails();
+		previewTimer.StartOnce(300);
+	};
+	for (wxTextCtrl* box : { nameBox, courseBox, circuitBox, revisionBox, notesBox })
+		box->Bind(wxEVT_TEXT, onDetailChange);
+	statusChoice->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) {
+		storeDetails();
+		updateNotesLabel();
+		updatePreview();
+	});
 	colorRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	bwRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	normalLines->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	boldLines->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 
 	// Generate initial preview and size dialog to fit
+	mainSizer->Show(detailsSizer, titleBlockCheck->GetValue());
 	updatePreview();
 	exportDialog.Fit();
 	exportDialog.Centre();
 
 	int result = exportDialog.ShowModal();
+	previewTimer.Stop();
 	if (result == wxID_CANCEL) return;
 
 	// Get user choices
@@ -1445,14 +1521,34 @@ void MainFrame::OnCopyToClipboard(wxCommandEvent& event) {
 	OnExportBitmap(event);
 }
 
+wxString MainFrame::suggestedCircuitName() const {
+	// With several pages the file name cannot say which problem this one is.
+	return canvases.size() == 1 ? wxFileName(openedFilename).GetName() : wxString();
+}
+
 cl::render::TitleBlock MainFrame::makeTitleBlock() const {
 	using cl::render::TitleFieldId;
 	cl::render::TitleBlock block;
 	auto add = [&block](TitleFieldId id, const char* label, const wxString& value) {
-		block.add(id, label, value.utf8_string());
+		block.add(id, label, wxString(value).Trim(true).Trim(false).utf8_string());
 	};
 
 	// Blank values are left out of the image, so "does not apply" is an empty string.
+	const PageDetails& details = currentCanvas->pageDetails;
+	add(TitleFieldId::Name, "Name", authorName);
+	add(TitleFieldId::Course, "Course", courseName);
+	add(TitleFieldId::Circuit, "Circuit",
+	    details.circuitNameEdited ? details.circuitName : suggestedCircuitName());
+	const char* status = "";
+	switch (details.status) {
+		case CircuitStatus::Unset:      break;
+		case CircuitStatus::Working:    status = "Working"; break;
+		case CircuitStatus::NotWorking: status = "Not working"; break;
+		case CircuitStatus::NotTested:  status = "Not tested"; break;
+	}
+	add(TitleFieldId::Status, "Status", status);
+	add(TitleFieldId::Notes, "Notes", details.notes);
+
 	const bool saved = !openedFilename.empty();
 	add(TitleFieldId::FileName, "File", wxFileName(openedFilename).GetFullName());
 	wxString page;
@@ -1460,9 +1556,10 @@ cl::render::TitleBlock MainFrame::makeTitleBlock() const {
 		if (canvases[i] == currentCanvas)
 			page = wxString::Format("%d of %d", (int)i + 1, (int)canvases.size());
 	add(TitleFieldId::Page, "Page", page);
+	add(TitleFieldId::Revision, "Revision", details.revision);
 	add(TitleFieldId::Date, "Date", wxDateTime::Now().Format("%Y-%m-%d %H:%M"));
-	add(TitleFieldId::AppVersion, "CedarLogic version", VERSION_NUMBER());
-	add(TitleFieldId::FileFormat, "File format",
+	add(TitleFieldId::AppVersion, "CedarLogic", VERSION_NUMBER());
+	add(TitleFieldId::FileFormat, "Format",
 	    saved ? wxString::Format("CDL v%d", loadedFileFormat) : wxString());
 	return block;
 }
