@@ -34,6 +34,7 @@
 class OscopeFrame;
 #include "klsMiniMap.h"
 #include <functional>
+#include <map>
 #include <thread>
 #include <atomic>
 
@@ -234,7 +235,11 @@ public:
 
 	// The title block for the current page: what the user typed in the export dialog
 	// and what the app knows by itself.
-	cl::render::TitleBlock makeTitleBlock() const;
+	// `typed` replaces what the app would fill in by itself.
+	cl::render::TitleBlock makeTitleBlock(
+		const std::map<cl::render::TitleFieldId, wxString>& typed) const;
+	// What the app fills in for a field; blank if it does not apply right now.
+	wxString automaticTitleValue(cl::render::TitleFieldId id) const;
 	// Let the user change the title block settings. False if they cancel.
 	bool editTitleBlockSettings(wxWindow* parent);
 

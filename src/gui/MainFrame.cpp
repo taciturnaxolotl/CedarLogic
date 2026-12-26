@@ -1279,11 +1279,30 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	// What the title block says about the circuit. Only fields turned on in the
 	// settings are asked for.
 	PageDetails& details = currentCanvas->pageDetails;
-	wxTextCtrl* authorBox = new wxTextCtrl(&exportDialog, wxID_ANY);
+	auto textBox = [&exportDialog](const wxString& value) {
+		wxTextCtrl* box = new wxTextCtrl(&exportDialog, wxID_ANY, value);
+		box->SetMinSize(wxSize(exportDialog.GetCharWidth() * 24, -1));
+		return box;
+	};
+	wxTextCtrl* authorBox = textBox("");
 	wxChoice* statusChoice = new wxChoice(&exportDialog, wxID_ANY);
 	for (const char* choice : { "Choose...", "Working", "Not working", "Not tested" })   // as in CircuitStatus
 		statusChoice->Append(choice);
 	statusChoice->SetSelection((int)details.status);
+
+	// Filled in by the app, but open to correction. A correction is for this export
+	// only: kept any longer, an old date or file name could end up on a new image.
+	std::map<TitleFieldId, wxTextCtrl*> automaticBoxes;
+	for (TitleFieldId id : { TitleFieldId::FileName, TitleFieldId::Page, TitleFieldId::Date,
+	                         TitleFieldId::AppVersion, TitleFieldId::FileFormat })
+		automaticBoxes[id] = textBox(automaticTitleValue(id));
+	automaticBoxes[TitleFieldId::FileName]->SetHint("Not saved yet");
+	automaticBoxes[TitleFieldId::FileFormat]->SetHint("Not saved yet");
+	wxBitmapButton* nowBtn = new wxBitmapButton(&exportDialog, wxID_ANY,
+		cl::toolbarIcon(&exportDialog, "clock", 14, "clock", wxSize(16, 16)));
+	nowBtn->SetToolTip("Use the current date and time");
+	nowBtn->SetName("Use the current date and time");   // for screen readers
+
 	wxStaticText* notesLabel = new wxStaticText(&exportDialog, wxID_ANY, "");
 	wxTextCtrl* notesBox = new wxTextCtrl(&exportDialog, wxID_ANY, details.notes, wxDefaultPosition,
 	                                      wxDefaultSize, wxTE_MULTILINE);
@@ -1292,16 +1311,21 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	struct Detail {
 		TitleFieldId id;
 		wxWindow* control;
+		wxWindow* button;   // beside the control, if any
 		wxStaticText* label;
 	};
 	std::vector<Detail> detailRows = {
-		{ TitleFieldId::Author, authorBox, nullptr },
-		{ TitleFieldId::Status, statusChoice, nullptr },
+		{ TitleFieldId::Author, authorBox, nullptr, nullptr },
+		{ TitleFieldId::Status, statusChoice, nullptr, nullptr },
 	};
+	for (const auto& box : automaticBoxes)
+		detailRows.push_back({ box.first, box.second,
+		                       box.first == TitleFieldId::Date ? nowBtn : nullptr, nullptr });
 	for (Detail& row : detailRows)
 		row.label = new wxStaticText(&exportDialog, wxID_ANY, cl::render::titleFieldInfo(row.id).name);
-	wxFlexGridSizer* detailsGrid = new wxFlexGridSizer(2, 6, 10);
+	wxFlexGridSizer* detailsGrid = new wxFlexGridSizer(4, 6, 10);
 	detailsGrid->AddGrowableCol(1, 1);
+	detailsGrid->AddGrowableCol(3, 1);
 	wxBoxSizer* detailsSizer = new wxBoxSizer(wxVERTICAL);
 	detailsSizer->Add(detailsGrid, 0, wxEXPAND);
 	detailsSizer->Add(notesLabel, 0, wxTOP, 8);
@@ -1317,12 +1341,17 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	auto arrangeDetails = [&]() {
 		detailsGrid->Clear(false);
 		for (const Detail& row : detailRows) {
-			const bool wanted = blockSettings.include && blockSettings.isShown(row.id);
+			const bool wanted = blockSettings.include && blockSettings.isShown(row.id) &&
+				(row.id != TitleFieldId::Page || canvases.size() > 1);
 			row.label->Show(wanted);
 			row.control->Show(wanted);
+			if (row.button) row.button->Show(wanted);
 			if (!wanted) continue;
+			wxBoxSizer* cell = new wxBoxSizer(wxHORIZONTAL);
+			cell->Add(row.control, 1, wxALIGN_CENTER_VERTICAL);
+			if (row.button) cell->Add(row.button, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
 			detailsGrid->Add(row.label, 0, wxALIGN_CENTER_VERTICAL);
-			detailsGrid->Add(row.control, 1, wxEXPAND);
+			detailsGrid->Add(cell, 1, wxEXPAND);
 		}
 		const bool wantNotes = blockSettings.include && blockSettings.isShown(TitleFieldId::Notes);
 		notesLabel->SetLabel(details.status == CircuitStatus::NotWorking
@@ -1333,8 +1362,11 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	showSettings();
 	arrangeDetails();
 
-	// Keep what is typed as it is typed, so it is still there next time.
+	// Keep what is typed as it is typed: `typed` for this export, the rest for next
+	// time too.
+	std::map<TitleFieldId, wxString> typed;
 	auto storeDetails = [&]() {
+		for (const auto& box : automaticBoxes) typed[box.first] = box.second->GetValue();
 		blockSettings.include = titleBlockCheck->GetValue();
 		blockSettings.layout = layoutChoice->GetSelection() == 1 ? TitleBlockLayout::Banner
 		                                                         : TitleBlockLayout::Corner;
@@ -1342,6 +1374,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		details.status = (CircuitStatus)statusChoice->GetSelection();
 		details.notes = notesBox->GetValue();
 	};
+	storeDetails();   // the image shows the values in the boxes from the start
 
 	// Horizontal sizer for output style and resolution side-by-side
 	mainSizer->AddSpacer(10);
@@ -1412,7 +1445,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		bool noColor = bwRadio->GetValue();
 
 		// Render at native canvas size (1:1 with what the user sees)
-		wxBitmap bmp = getBitmap(showGrid, noColor, 1, lineWeight(), makeTitleBlock());
+		wxBitmap bmp = getBitmap(showGrid, noColor, 1, lineWeight(), makeTitleBlock(typed));
 		wxImage img = bmp.ConvertToImage();
 
 		// Compute logical thumbnail size preserving aspect ratio
@@ -1466,6 +1499,11 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	};
 	for (wxTextCtrl* box : { authorBox, notesBox })
 		box->Bind(wxEVT_TEXT, onDetailChange);
+	for (const auto& box : automaticBoxes)
+		box.second->Bind(wxEVT_TEXT, onDetailChange);
+	nowBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		automaticBoxes[TitleFieldId::Date]->SetValue(automaticTitleValue(TitleFieldId::Date));
+	});
 	colorRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	bwRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	normalLines->Bind(wxEVT_RADIOBUTTON, onOptionChange);
@@ -1486,7 +1524,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	int multiplier = screen2x->GetValue() ? 2 : (print4x->GetValue() ? 4 : 6);
 
 	// Generate bitmap
-	wxBitmap bitmap = getBitmap(showGrid, useNoColor, multiplier, lineWeight(), makeTitleBlock());
+	wxBitmap bitmap = getBitmap(showGrid, useNoColor, multiplier, lineWeight(), makeTitleBlock(typed));
 
 	// Handle action
 	if (result == wxID_APPLY) {
@@ -1515,7 +1553,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 				bool success = renderToSvgSkia(path, sz.GetWidth() * multiplier,
 				                               sz.GetHeight() * multiplier,
 				                               showGrid, useNoColor, multiplier * lineWeight(),
-				                               makeTitleBlock());
+				                               makeTitleBlock(typed));
 				if (!success) {
 					wxMessageBox("Failed to export SVG file.", "Export Error", wxOK | wxICON_ERROR);
 				}
@@ -1544,7 +1582,30 @@ void MainFrame::OnCopyToClipboard(wxCommandEvent& event) {
 	OnExportBitmap(event);
 }
 
-cl::render::TitleBlock MainFrame::makeTitleBlock() const {
+wxString MainFrame::automaticTitleValue(cl::render::TitleFieldId id) const {
+	using cl::render::TitleFieldId;
+	const bool saved = !openedFilename.empty();
+	switch (id) {
+		case TitleFieldId::FileName:
+			return wxFileName(openedFilename).GetFullName();
+		case TitleFieldId::Page:
+			for (size_t i = 0; canvases.size() > 1 && i < canvases.size(); i++)
+				if (canvases[i] == currentCanvas)
+					return wxString::Format("%d of %d", (int)i + 1, (int)canvases.size());
+			return "";
+		case TitleFieldId::Date:
+			return wxDateTime::Now().Format("%Y-%m-%d %H:%M");
+		case TitleFieldId::AppVersion:
+			return VERSION_NUMBER();
+		case TitleFieldId::FileFormat:
+			return saved ? wxString::Format("CDL v%d", loadedFileFormat) : wxString();
+		default:
+			return "";
+	}
+}
+
+cl::render::TitleBlock MainFrame::makeTitleBlock(
+		const std::map<cl::render::TitleFieldId, wxString>& typed) const {
 	using cl::render::TitleFieldId;
 	const TitleBlockSettings& settings = appConfig().titleBlock;
 	const PageDetails& details = currentCanvas->pageDetails;
@@ -1560,20 +1621,13 @@ cl::render::TitleBlock MainFrame::makeTitleBlock() const {
 	}
 	values[TitleFieldId::Notes] = details.notes;
 
-	if (!openedFilename.empty()) {
-		values[TitleFieldId::FileName] = wxFileName(openedFilename).GetFullName();
-		values[TitleFieldId::FileFormat] = wxString::Format("CDL v%d", loadedFileFormat);
-	}
-	for (size_t i = 0; canvases.size() > 1 && i < canvases.size(); i++)
-		if (canvases[i] == currentCanvas)
-			values[TitleFieldId::Page] = wxString::Format("%d of %d", (int)i + 1, (int)canvases.size());
-	values[TitleFieldId::Date] = wxDateTime::Now().Format("%Y-%m-%d %H:%M");
-	values[TitleFieldId::AppVersion] = VERSION_NUMBER();
-
 	cl::render::TitleBlock block;
 	block.enabled = settings.include;
 	block.layout = settings.layout;
 	for (const cl::render::TitleFieldInfo& info : cl::render::titleFieldInfos()) {
+		const auto replacement = typed.find(info.id);
+		if (replacement != typed.end()) values[info.id] = replacement->second;
+		else if (!values.count(info.id)) values[info.id] = automaticTitleValue(info.id);
 		block.add(info.id, values[info.id].Trim(true).Trim(false).utf8_string());
 		block.setShown(info.id, settings.isShown(info.id));
 	}
