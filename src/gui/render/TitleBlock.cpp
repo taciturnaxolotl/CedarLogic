@@ -16,6 +16,7 @@ static const float CORNER_PADDING = 3.0f;    // around the text in each box
 static const float BANNER_PADDING = 4.5f;
 static const float EDGE_GAP = 4.0f;          // between the corner box and the image's edge
 static const float CLEARANCE = 5.0f;         // between the block and the circuit
+static const float RULE_WIDTH = 0.75f;       // the lines around and between the fields
 
 // The page inside one inch margins, in points.
 static const float PAGE_WIDTH = 468.0f;
@@ -178,6 +179,15 @@ CircuitFit fitCircuit(float circuitW, float circuitH, const std::vector<Box>& pa
 	return safe;
 }
 
+// A straight line from a to b, drawn as a thin filled box. A stroke's width is
+// multiplied by the export's resolution and its "Bold" setting, which are meant for
+// the circuit; a fill comes out exactly as wide as it is told to.
+static void drawRule(Scene& scene, Point a, Point b, float width) {
+	const float half = width * 0.5f;
+	scene.fillRect(Point(std::min(a.x, b.x) - half, std::min(a.y, b.y) - half),
+	               Point(std::max(a.x, b.x) + half, std::max(a.y, b.y) + half), Color(0, 0, 0));
+}
+
 void drawTitleBlock(Scene& scene, const TitleBlock& block, int deviceW, int deviceH,
                     MeasureText measure) {
 	const Box box = titleBlockBox(block, deviceW, deviceH);
@@ -192,10 +202,10 @@ void drawTitleBlock(Scene& scene, const TitleBlock& block, int deviceW, int devi
 	const float top = deviceH - box.top, bottom = deviceH - box.bottom;
 
 	const bool ruled = block.layout == TitleBlockLayout::Corner;
-	const Stroke rule(Color(0, 0, 0), 1.5f);
 	scene.fillRect(Point(box.left, bottom), Point(box.right, top), Color(1, 1, 1));
 
 	const float scale = blockScale(block, deviceW, deviceH);
+	const float rule = std::max(1.0f, RULE_WIDTH * scale);   // never thinner than a pixel
 	const float labelH = LABEL_HEIGHT * scale;
 	const float valueH = VALUE_HEIGHT * scale;
 	const float padding = rowPadding(block) * scale;
@@ -204,10 +214,8 @@ void drawTitleBlock(Scene& scene, const TitleBlock& block, int deviceW, int devi
 
 	for (std::size_t r = 0; r < rows.size(); r++) {
 		const float rowTop = top - r * rowH;
-		if (r == 0 || ruled) {
-			const Point line[] = { Point(box.left, rowTop), Point(box.right, rowTop) };
-			scene.lines(line, 2, rule);
-		}
+		if (r == 0 || ruled)
+			drawRule(scene, Point(box.left, rowTop), Point(box.right, rowTop), rule);
 
 		// A row's fields share its full width, so no space is left empty.
 		int total = 0;
@@ -216,10 +224,8 @@ void drawTitleBlock(Scene& scene, const TitleBlock& block, int deviceW, int devi
 		for (std::size_t i = 0; i < rows[r].size(); i++) {
 			const TitleField& field = rows[r][i];
 			const float width = (box.right - box.left) * (ruled ? columnsFor(field.id) : 1) / total;
-			if (ruled && i > 0) {
-				const Point side[] = { Point(left, rowTop), Point(left, rowTop - rowH) };
-				scene.lines(side, 2, rule);
-			}
+			if (ruled && i > 0)
+				drawRule(scene, Point(left, rowTop), Point(left, rowTop - rowH), rule);
 			const float maxW = width - 2 * padding;
 			const std::string label = fitText(field.label, labelH, maxW, measure);
 			const std::string value = fitText(field.value, valueH, maxW, measure);
@@ -231,10 +237,10 @@ void drawTitleBlock(Scene& scene, const TitleBlock& block, int deviceW, int devi
 			left += width;
 		}
 	}
-	if (ruled) {
-		const Point outline[] = { Point(box.left, bottom), Point(box.right, bottom),
-		                          Point(box.right, top), Point(box.left, top) };
-		scene.polyline(outline, 4, rule, true);
+	if (ruled) {   // the top line is already there, from the first row
+		drawRule(scene, Point(box.left, bottom), Point(box.right, bottom), rule);
+		drawRule(scene, Point(box.left, bottom), Point(box.left, top), rule);
+		drawRule(scene, Point(box.right, bottom), Point(box.right, top), rule);
 	}
 }
 

@@ -18,15 +18,19 @@ float measure(const char* utf8, float pixelHeight) {
 struct RecordingScene : Scene {
 	struct Text { Point at; std::string text; float height; };
 	std::vector<Text> texts;
+	std::vector<Box> rules;   // black boxes: the block's lines
+	int strokes = 0;
 	void setViewport(const Transform&) override {}
 	void pushTransform(const Transform&) override {}
 	void popTransform() override {}
-	void lines(const Point*, std::size_t, const Stroke&) override {}
-	void polyline(const Point*, std::size_t, const Stroke&, bool) override {}
+	void lines(const Point*, std::size_t, const Stroke&) override { strokes++; }
+	void polyline(const Point*, std::size_t, const Stroke&, bool) override { strokes++; }
 	void fillPolygon(const Point*, std::size_t, const Color&) override {}
 	void fillCircle(Point, float, const Color&) override {}
 	void strokeCircle(Point, float, const Stroke&) override {}
-	void fillRect(Point, Point, const Color&) override {}
+	void fillRect(Point lo, Point hi, const Color& c) override {
+		if (c.r == 0) rules.push_back(Box(lo.x, lo.y, hi.x, hi.y));
+	}
 	void text(Point at, const char* utf8, float h, const Color&) override {
 		texts.push_back({at, utf8, h});
 	}
@@ -123,6 +127,25 @@ TEST_CASE("text is readable once the image fills a page, whatever the window") {
 				// A Letter page inside its margins is 468 x 648 points.
 				const float pointsPerPixel = std::min(468.0f / w, 648.0f / h);
 				for (const auto& t : scene.texts) CHECK(t.height * pointsPerPixel > 4.9f);
+			}
+		}
+	}
+}
+
+TEST_CASE("lines are equally thin on the page at every resolution") {
+	for (TitleBlockLayout layout : LAYOUTS) {
+		for (int resolution : { 2, 4, 6 }) {
+			CAPTURE(resolution);
+			const int w = 1000 * resolution, h = 700 * resolution;
+			TitleBlock block = blockWith(4);
+			block.layout = layout;
+			RecordingScene scene;
+			drawTitleBlock(scene, block, w, h, measure);
+			CHECK(scene.strokes == 0);   // a stroke would grow with the resolution
+			REQUIRE_FALSE(scene.rules.empty());
+			for (const Box& r : scene.rules) {
+				const float width = std::min(r.right - r.left, r.bottom - r.top);
+				CHECK(width * 468.0f / w == doctest::Approx(0.75f).epsilon(0.01));
 			}
 		}
 	}
