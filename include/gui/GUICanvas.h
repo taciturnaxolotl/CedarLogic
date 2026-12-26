@@ -118,11 +118,8 @@ namespace cl { namespace render { class Scene; struct RenderStyle; struct Transf
 // block. Lives as long as the page does; it is not saved in the circuit file.
 enum class CircuitStatus { Unset, Working, NotWorking, NotTested };
 struct PageDetails {
-	wxString circuitName;
-	bool circuitNameEdited = false;   // false: use the suggested name, not circuitName
 	CircuitStatus status = CircuitStatus::Unset;
 	wxString notes;
-	wxString revision;
 };
 
 // Class GUICanvas, inherits from klsGLCanvas for basic scroll/zoom/viewport functionality

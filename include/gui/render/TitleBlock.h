@@ -15,10 +15,18 @@ namespace cl {
 namespace render {
 
 // Names a field in code, so it can be found and hidden without comparing labels.
-enum class TitleFieldId {
-	Name, Course, Circuit, Status, Notes,                    // typed in by the user
-	FileName, Page, Revision, Date, AppVersion, FileFormat
+enum class TitleFieldId { Author, Status, Notes, FileName, Page, Date, AppVersion, FileFormat };
+
+// Everything the app says about a kind of field, in the order the block shows them.
+struct TitleFieldInfo {
+	TitleFieldId id;
+	const char* key;       // names it in the config file; changing one forgets the user's choice
+	const char* name;
+	const char* meaning;   // explains it in the settings
+	bool shownByDefault;
 };
+const std::vector<TitleFieldInfo>& titleFieldInfos();
+const TitleFieldInfo& titleFieldInfo(TitleFieldId id);
 
 struct TitleField {
 	TitleFieldId id;
@@ -41,8 +49,8 @@ struct TitleBlock {
 	std::vector<TitleField> fields;   // drawn in this order
 	TitleBlock() : enabled(false), layout(TitleBlockLayout::Corner) {}
 
-	void add(TitleFieldId id, const std::string& label, const std::string& value) {
-		fields.push_back(TitleField(id, label, value));
+	void add(TitleFieldId id, const std::string& value) {
+		fields.push_back(TitleField(id, titleFieldInfo(id).name, value));
 	}
 	void setShown(TitleFieldId id, bool shown);
 

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
 
 #include "render/TitleBlock.h"
 
@@ -42,22 +43,30 @@ const int SIZES[][2] = { {2576, 1342}, {600, 1400}, {3000, 500} };
 TitleBlock blockWith(int count) {
 	TitleBlock block;
 	block.enabled = true;
-	const TitleFieldId ids[] = {   // in the order the app adds them
-		TitleFieldId::Name, TitleFieldId::Course, TitleFieldId::Circuit, TitleFieldId::Status,
-		TitleFieldId::Notes, TitleFieldId::FileName, TitleFieldId::Page, TitleFieldId::Revision,
-		TitleFieldId::Date, TitleFieldId::AppVersion, TitleFieldId::FileFormat };
-	for (int i = 0; i < count; i++) block.add(ids[i % 11], "Label", "A fairly long value");
+	const std::vector<TitleFieldInfo>& infos = titleFieldInfos();
+	for (int i = 0; i < count; i++) block.add(infos[i % infos.size()].id, "A fairly long value");
 	return block;
 }
 
 }  // namespace
 
+TEST_CASE("every field is described once, under its own name") {
+	std::set<TitleFieldId> ids;
+	std::set<std::string> keys;
+	for (const TitleFieldInfo& info : titleFieldInfos()) {
+		CHECK(ids.insert(info.id).second);
+		CHECK(keys.insert(info.key).second);
+		CHECK(&titleFieldInfo(info.id) == &info);
+	}
+	CHECK(ids.size() == (std::size_t)TitleFieldId::FileFormat + 1);   // FileFormat is the last
+}
+
 TEST_CASE("blank and hidden fields are left out") {
 	TitleBlock block;
 	block.enabled = true;
-	block.add(TitleFieldId::Date, "Date", "2026-12-25");
-	block.add(TitleFieldId::FileName, "File", "");
-	block.add(TitleFieldId::Page, "Page", "1 of 2");
+	block.add(TitleFieldId::Date, "2026-12-25");
+	block.add(TitleFieldId::FileName, "");
+	block.add(TitleFieldId::Page, "1 of 2");
 	REQUIRE(block.visibleFields().size() == 2);
 
 	block.setShown(TitleFieldId::Date, false);
@@ -73,9 +82,9 @@ TEST_CASE("the block takes no space when there is nothing to draw") {
 		TitleBlock block = blockWith(1);
 		block.layout = layout;
 		CHECK_FALSE(titleBlockBox(block, 2000, 1000, measure).empty());
-		block.setShown(TitleFieldId::Name, false);
+		block.setShown(TitleFieldId::Author, false);
 		CHECK(titleBlockBox(block, 2000, 1000, measure).empty());
-		block.setShown(TitleFieldId::Name, true);
+		block.setShown(TitleFieldId::Author, true);
 		block.enabled = false;
 		CHECK(titleBlockBox(block, 2000, 1000, measure).empty());
 	}
@@ -103,7 +112,7 @@ TEST_CASE("longer notes make the block taller, up to a point") {
 	auto heightWith = [](const std::string& notes) {
 		TitleBlock block;
 		block.enabled = true;
-		block.add(TitleFieldId::Notes, "Notes", notes);
+		block.add(TitleFieldId::Notes, notes);
 		const Box box = titleBlockBox(block, 2000, 1500, measure);
 		return box.bottom - box.top;
 	};
@@ -151,7 +160,7 @@ TEST_CASE("text is readable once the image fills a page, whatever the window") {
 				CAPTURE(window[0]);
 				CAPTURE(resolution);
 				const int w = window[0] * resolution, h = window[1] * resolution;
-				TitleBlock block = blockWith(11);
+				TitleBlock block = blockWith(8);
 				block.layout = layout;
 				RecordingScene scene;
 				drawTitleBlock(scene, block, w, h, measure);
@@ -209,7 +218,7 @@ TEST_CASE("no part of a circuit ever touches the block") {
 		for (auto& size : SIZES) {
 			for (auto& shape : shapes) {
 				for (int step = 1; step <= 5; step++) {
-					TitleBlock block = blockWith(11);
+					TitleBlock block = blockWith(8);
 					block.layout = layout;
 					const Box box = titleBlockBox(block, size[0], size[1], measure);
 					std::vector<Box> parts;

@@ -47,6 +47,8 @@ enum
 	View_Oscope,
 	View_Gridline,
 	View_WireConn,
+
+	Edit_TitleBlock,
 	
     TIMER_ID,
     IDLETIMER_ID,
@@ -116,6 +118,7 @@ public:
 	void OnViewGridline(wxCommandEvent& event);
 	void OnViewWireConn(wxCommandEvent& event);
 	void OnPreferences(wxCommandEvent& event);
+	void OnTitleBlockSettings(wxCommandEvent& event);
 	void OnPause(wxCommandEvent& event);
 	void OnStep(wxCommandEvent& event);
 	void OnZoomIn(wxCommandEvent& event);
@@ -232,8 +235,8 @@ public:
 	// The title block for the current page: what the user typed in the export dialog
 	// and what the app knows by itself.
 	cl::render::TitleBlock makeTitleBlock() const;
-	// The current page's name in the title block, until the user types another.
-	wxString suggestedCircuitName() const;
+	// Let the user change the title block settings. False if they cancel.
+	bool editTitleBlockSettings(wxWindow* parent);
 
 	//Julian: Added to simplify exporting and copying to clipboard
 	// `lineWeight` thickens every line on top of the resolution multiplier (1 = as on screen).
@@ -322,10 +325,6 @@ private:
 	// and moved by Save As. Advisory -- see FileLock.h.
 	FileLock documentLock;
 	
-	// Who made the circuit, for the title block. The same on every page.
-	wxString authorName;
-	wxString courseName;
-
 	wxSlider* timeStepModSlider;
 	wxStaticText* timeStepModVal;
 	PaletteFrame* gatePalette;

@@ -35,6 +35,26 @@ static const int MAX_BANNER_COLUMNS = 24;
 // Notes may run to this many lines; every other field gets one.
 static const std::size_t MAX_NOTES_LINES = 3;
 
+const std::vector<TitleFieldInfo>& titleFieldInfos() {
+	static const std::vector<TitleFieldInfo> infos = {
+		{ TitleFieldId::Author, "Author", "Author(s)", "Who made the circuit", true },
+		{ TitleFieldId::Status, "Status", "Status", "Working, not working or not tested", false },
+		{ TitleFieldId::Notes, "Notes", "Notes", "Anything worth knowing, up to three lines", false },
+		{ TitleFieldId::FileName, "FileName", "File Name", "The .cdl file it came from", true },
+		{ TitleFieldId::Page, "Page", "Page", "Which tab it is, when there are several", true },
+		{ TitleFieldId::Date, "Date", "Date", "When it was exported", true },
+		{ TitleFieldId::AppVersion, "AppVersion", "CedarLogic Version", "The version of this program", true },
+		{ TitleFieldId::FileFormat, "FileFormat", "File Format", "The kind of .cdl file: v1, v2 or v3", true },
+	};
+	return infos;
+}
+
+const TitleFieldInfo& titleFieldInfo(TitleFieldId id) {
+	for (const TitleFieldInfo& info : titleFieldInfos())
+		if (info.id == id) return info;
+	return titleFieldInfos().front();   // every id is in the list, so never reached
+}
+
 void TitleBlock::setShown(TitleFieldId id, bool shown) {
 	for (TitleField& field : fields)
 		if (field.id == id) field.shown = shown;
@@ -104,19 +124,11 @@ static float pixelsPerPoint(int deviceW, int deviceH) {
 // How many columns a field asks for. Each is about 17 points wide.
 static int columnsFor(TitleFieldId id) {
 	switch (id) {
-		case TitleFieldId::Notes:      return 12;
-		case TitleFieldId::Circuit:    return 8;
-		case TitleFieldId::FileName:   return 8;
-		case TitleFieldId::Name:       return 6;
-		case TitleFieldId::Course:     return 6;
-		case TitleFieldId::Status:     return 4;
-		case TitleFieldId::Page:       return 4;
-		case TitleFieldId::Date:       return 4;
-		case TitleFieldId::Revision:   return 3;
-		case TitleFieldId::AppVersion: return 3;
-		case TitleFieldId::FileFormat: return 2;
+		case TitleFieldId::Notes:    return 12;
+		case TitleFieldId::Author:   return 8;
+		case TitleFieldId::FileName: return 8;
+		default:                     return 4;
 	}
-	return 4;
 }
 
 // Where everything goes, in points from the block's top left corner.

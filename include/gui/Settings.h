@@ -11,7 +11,10 @@
 
 #pragma once
 
+#include <map>
 #include <string>
+
+#include "render/TitleBlock.h"
 
 struct ApplicationSettings {
 	std::string helpFile;
@@ -31,9 +34,23 @@ struct ApplicationSettings {
 	bool rightClickRotate;
 };
 
+// How exported images are signed. The text is UTF-8.
+struct TitleBlockSettings {
+	bool include = true;   // the export dialog's last choice
+	cl::render::TitleBlockLayout layout = cl::render::TitleBlockLayout::Corner;
+	std::string author;
+	std::map<cl::render::TitleFieldId, bool> shown;   // only what the user has decided
+
+	bool isShown(cl::render::TitleFieldId id) const {
+		const auto it = shown.find(id);
+		return it != shown.end() ? it->second : cl::render::titleFieldInfo(id).shownByDefault;
+	}
+};
+
 class Settings {
 public:
 	ApplicationSettings appSettings;
+	TitleBlockSettings titleBlock;
 	// Milliseconds of simulated time per step (derived from appSettings.timePerStep).
 	unsigned long timeStepMod = 0;
 	// Directory the on-disk resources load from (may differ from cwd). Only the

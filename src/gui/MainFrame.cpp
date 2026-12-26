@@ -48,6 +48,7 @@
 #include "migrate.hpp"   // cl::LoadResult, held across the validate/apply split
 #include "OscopeFrame.h"
 #include "SettingsDialog.h"
+#include "TitleBlockDialog.h"
 #include "wx/docview.h"
 #include "commands.h"
 #include "../version.h"
@@ -108,6 +109,7 @@ BEGIN_EVENT_TABLE(MainFrame, wxFrame)
     EVT_MENU(View_Gridline, MainFrame::OnViewGridline)
     EVT_MENU(View_WireConn, MainFrame::OnViewWireConn)
     EVT_MENU(wxID_PREFERENCES, MainFrame::OnPreferences)
+    EVT_MENU(Edit_TitleBlock, MainFrame::OnTitleBlockSettings)
     
 	EVT_TOOL(Tool_Pause, MainFrame::OnPause)
 	EVT_TOOL(Tool_Step, MainFrame::OnStep)
@@ -219,6 +221,7 @@ MainFrame::MainFrame(const wxString& title, string cmdFilename)
 	editMenu->Append(wxID_COPY, "Copy\tCtrl+C", "Copy selection to clipboard");
 	editMenu->Append(wxID_PASTE, "Paste\tCtrl+V", "Paste selection from clipboard");
 	editMenu->AppendSeparator();
+	editMenu->Append(Edit_TitleBlock, "&Title Block Settings...", "Choose what exported images say about a circuit");
 	// wxID_PREFERENCES, not an id of our own: that is what makes macOS lift this
 	// into the application menu as "Settings..." with its usual Cmd+, -- which
 	// is where a Mac user looks for it, rather than under View. Windows and GTK
@@ -921,6 +924,16 @@ void MainFrame::OnPreferences(wxCommandEvent& event) {
 	}
 }
 
+void MainFrame::OnTitleBlockSettings(wxCommandEvent& WXUNUSED(event)) { editTitleBlockSettings(this); }
+
+bool MainFrame::editTitleBlockSettings(wxWindow* parent) {
+	TitleBlockDialog dialog(parent, appConfig().titleBlock);
+	if (dialog.ShowModal() != wxID_OK) return false;
+	appConfig().titleBlock = dialog.getSettings();
+	saveSettings();
+	return true;
+}
+
 // Cadence pump event (posted from simPumpThread). Runs the same work the two
 // wxTimers do, but arrives as a normal queued message so mouse/paint traffic
 // can't starve it. Gated on the timers actually running, so pause/resume and the
@@ -1248,80 +1261,86 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	mainSizer->Add(gridCheck, 0, wxLEFT | wxRIGHT, 15);
 
 	// Title block option
+	using cl::render::TitleBlockLayout;
+	using cl::render::TitleFieldId;
+	TitleBlockSettings& blockSettings = appConfig().titleBlock;
 	wxCheckBox* titleBlockCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include title block");
-	titleBlockCheck->SetValue(false);
+	titleBlockCheck->SetValue(blockSettings.include);
 	wxChoice* layoutChoice = new wxChoice(&exportDialog, wxID_ANY);
 	layoutChoice->Append("Corner box");
 	layoutChoice->Append("Banner");
-	layoutChoice->SetSelection(0);
-	layoutChoice->Enable(titleBlockCheck->GetValue());
+	wxButton* blockSettingsBtn = new wxButton(&exportDialog, wxID_ANY, "Settings...");
 	wxBoxSizer* titleBlockSizer = new wxBoxSizer(wxHORIZONTAL);
 	titleBlockSizer->Add(titleBlockCheck, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
-	titleBlockSizer->Add(layoutChoice, 0, wxALIGN_CENTER_VERTICAL);
+	titleBlockSizer->Add(layoutChoice, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+	titleBlockSizer->Add(blockSettingsBtn, 0, wxALIGN_CENTER_VERTICAL);
 	mainSizer->Add(titleBlockSizer, 0, wxLEFT | wxRIGHT | wxTOP, 15);
 
-	// What the title block says about the circuit; only there while it is wanted.
+	// What the title block says about the circuit. Only fields turned on in the
+	// settings are asked for.
 	PageDetails& details = currentCanvas->pageDetails;
-	const wxString suggestedName = suggestedCircuitName();
-	auto textBox = [&exportDialog](const wxString& value, const wxString& hint, long style = 0) {
-		wxTextCtrl* box = new wxTextCtrl(&exportDialog, wxID_ANY, value, wxDefaultPosition,
-		                                 wxDefaultSize, style);
-		if (style == 0) box->SetHint(hint);   // hints only work in one-line boxes
-		return box;
-	};
-	wxTextCtrl* nameBox = textBox(authorName, "");
-	wxTextCtrl* courseBox = textBox(courseName, "Optional");
-	wxTextCtrl* circuitBox = textBox(details.circuitNameEdited ? details.circuitName : suggestedName,
-	                                 "Homework and problem number");
+	wxTextCtrl* authorBox = new wxTextCtrl(&exportDialog, wxID_ANY);
 	wxChoice* statusChoice = new wxChoice(&exportDialog, wxID_ANY);
 	for (const char* choice : { "Choose...", "Working", "Not working", "Not tested" })   // as in CircuitStatus
 		statusChoice->Append(choice);
 	statusChoice->SetSelection((int)details.status);
-	wxTextCtrl* revisionBox = textBox(details.revision, "Optional");
-	wxTextCtrl* notesBox = textBox(details.notes, "", wxTE_MULTILINE);
-	notesBox->SetMinSize(wxSize(-1, exportDialog.GetCharHeight() * 3));
 	wxStaticText* notesLabel = new wxStaticText(&exportDialog, wxID_ANY, "");
-	auto updateNotesLabel = [notesLabel, statusChoice]() {
-		notesLabel->SetLabel(statusChoice->GetSelection() == (int)CircuitStatus::NotWorking
-		                     ? "Notes: what doesn't work, and why?" : "Notes (optional)");
-	};
-	updateNotesLabel();
+	wxTextCtrl* notesBox = new wxTextCtrl(&exportDialog, wxID_ANY, details.notes, wxDefaultPosition,
+	                                      wxDefaultSize, wxTE_MULTILINE);
+	notesBox->SetMinSize(wxSize(-1, exportDialog.GetCharHeight() * 3));
 
-	wxFlexGridSizer* detailsGrid = new wxFlexGridSizer(4, 6, 10);
-	detailsGrid->AddGrowableCol(1, 1);
-	detailsGrid->AddGrowableCol(3, 1);
-	auto addDetail = [&exportDialog, detailsGrid](const char* label, wxWindow* control) {
-		detailsGrid->Add(new wxStaticText(&exportDialog, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
-		detailsGrid->Add(control, 1, wxEXPAND);
+	struct Detail {
+		TitleFieldId id;
+		wxWindow* control;
+		wxStaticText* label;
 	};
-	addDetail("Name", nameBox);
-	addDetail("Course", courseBox);
-	addDetail("Circuit", circuitBox);
-	addDetail("Status", statusChoice);
-	addDetail("Revision", revisionBox);
+	std::vector<Detail> detailRows = {
+		{ TitleFieldId::Author, authorBox, nullptr },
+		{ TitleFieldId::Status, statusChoice, nullptr },
+	};
+	for (Detail& row : detailRows)
+		row.label = new wxStaticText(&exportDialog, wxID_ANY, cl::render::titleFieldInfo(row.id).name);
+	wxFlexGridSizer* detailsGrid = new wxFlexGridSizer(2, 6, 10);
+	detailsGrid->AddGrowableCol(1, 1);
 	wxBoxSizer* detailsSizer = new wxBoxSizer(wxVERTICAL);
 	detailsSizer->Add(detailsGrid, 0, wxEXPAND);
 	detailsSizer->Add(notesLabel, 0, wxTOP, 8);
 	detailsSizer->Add(notesBox, 0, wxEXPAND | wxTOP, 4);
 	mainSizer->Add(detailsSizer, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 15);
 
-	// Keep what is typed as it is typed, so it is still there next time.
-	auto storeDetails = [&, nameBox, courseBox, circuitBox, statusChoice, revisionBox, notesBox]() {
-		authorName = nameBox->GetValue();
-		courseName = courseBox->GetValue();
-		details.circuitName = circuitBox->GetValue();
-		details.circuitNameEdited = details.circuitName != suggestedName;
-		details.status = (CircuitStatus)statusChoice->GetSelection();
-		details.revision = revisionBox->GetValue();
-		details.notes = notesBox->GetValue();
+	// Show the settings as they are now, and ask only for what the block will use.
+	auto showSettings = [&]() {
+		authorBox->ChangeValue(wxString::FromUTF8(blockSettings.author));
+		layoutChoice->SetSelection(blockSettings.layout == TitleBlockLayout::Banner ? 1 : 0);
+		layoutChoice->Enable(blockSettings.include);
 	};
+	auto arrangeDetails = [&]() {
+		detailsGrid->Clear(false);
+		for (const Detail& row : detailRows) {
+			const bool wanted = blockSettings.include && blockSettings.isShown(row.id);
+			row.label->Show(wanted);
+			row.control->Show(wanted);
+			if (!wanted) continue;
+			detailsGrid->Add(row.label, 0, wxALIGN_CENTER_VERTICAL);
+			detailsGrid->Add(row.control, 1, wxEXPAND);
+		}
+		const bool wantNotes = blockSettings.include && blockSettings.isShown(TitleFieldId::Notes);
+		notesLabel->SetLabel(details.status == CircuitStatus::NotWorking
+		                     ? "Notes: what doesn't work, and why?" : "Notes (optional)");
+		notesLabel->Show(wantNotes);
+		notesBox->Show(wantNotes);
+	};
+	showSettings();
+	arrangeDetails();
 
-	auto titleBlock = [this, titleBlockCheck, layoutChoice]() {
-		cl::render::TitleBlock block = makeTitleBlock();
-		block.enabled = titleBlockCheck->GetValue();
-		block.layout = layoutChoice->GetSelection() == 0 ? cl::render::TitleBlockLayout::Corner
-		                                                 : cl::render::TitleBlockLayout::Banner;
-		return block;
+	// Keep what is typed as it is typed, so it is still there next time.
+	auto storeDetails = [&]() {
+		blockSettings.include = titleBlockCheck->GetValue();
+		blockSettings.layout = layoutChoice->GetSelection() == 1 ? TitleBlockLayout::Banner
+		                                                         : TitleBlockLayout::Corner;
+		blockSettings.author = authorBox->GetValue().utf8_string();
+		details.status = (CircuitStatus)statusChoice->GetSelection();
+		details.notes = notesBox->GetValue();
 	};
 
 	// Horizontal sizer for output style and resolution side-by-side
@@ -1393,7 +1412,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		bool noColor = bwRadio->GetValue();
 
 		// Render at native canvas size (1:1 with what the user sees)
-		wxBitmap bmp = getBitmap(showGrid, noColor, 1, lineWeight(), titleBlock());
+		wxBitmap bmp = getBitmap(showGrid, noColor, 1, lineWeight(), makeTitleBlock());
 		wxImage img = bmp.ConvertToImage();
 
 		// Compute logical thumbnail size preserving aspect ratio
@@ -1420,13 +1439,23 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	// Bind option changes to refresh preview
 	auto onOptionChange = [&](wxCommandEvent&) { updatePreview(); };
 	gridCheck->Bind(wxEVT_CHECKBOX, onOptionChange);
-	titleBlockCheck->Bind(wxEVT_CHECKBOX, [&](wxCommandEvent&) {
-		layoutChoice->Enable(titleBlockCheck->GetValue());
-		mainSizer->Show(detailsSizer, titleBlockCheck->GetValue());
+	auto onBlockChange = [&](wxCommandEvent&) {
+		storeDetails();
+		layoutChoice->Enable(blockSettings.include);
+		arrangeDetails();
+		updatePreview();
+		exportDialog.Fit();
+	};
+	titleBlockCheck->Bind(wxEVT_CHECKBOX, onBlockChange);
+	for (wxChoice* choice : { layoutChoice, statusChoice })
+		choice->Bind(wxEVT_CHOICE, onBlockChange);
+	blockSettingsBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		if (!editTitleBlockSettings(&exportDialog)) return;
+		showSettings();
+		arrangeDetails();
 		updatePreview();
 		exportDialog.Fit();
 	});
-	layoutChoice->Bind(wxEVT_CHOICE, onOptionChange);
 
 	// Redraw once typing pauses: a big circuit is too slow to redraw at every key.
 	wxTimer previewTimer;
@@ -1435,20 +1464,14 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		storeDetails();
 		previewTimer.StartOnce(300);
 	};
-	for (wxTextCtrl* box : { nameBox, courseBox, circuitBox, revisionBox, notesBox })
+	for (wxTextCtrl* box : { authorBox, notesBox })
 		box->Bind(wxEVT_TEXT, onDetailChange);
-	statusChoice->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) {
-		storeDetails();
-		updateNotesLabel();
-		updatePreview();
-	});
 	colorRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	bwRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	normalLines->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	boldLines->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 
 	// Generate initial preview and size dialog to fit
-	mainSizer->Show(detailsSizer, titleBlockCheck->GetValue());
 	updatePreview();
 	exportDialog.Fit();
 	exportDialog.Centre();
@@ -1463,7 +1486,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	int multiplier = screen2x->GetValue() ? 2 : (print4x->GetValue() ? 4 : 6);
 
 	// Generate bitmap
-	wxBitmap bitmap = getBitmap(showGrid, useNoColor, multiplier, lineWeight(), titleBlock());
+	wxBitmap bitmap = getBitmap(showGrid, useNoColor, multiplier, lineWeight(), makeTitleBlock());
 
 	// Handle action
 	if (result == wxID_APPLY) {
@@ -1492,7 +1515,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 				bool success = renderToSvgSkia(path, sz.GetWidth() * multiplier,
 				                               sz.GetHeight() * multiplier,
 				                               showGrid, useNoColor, multiplier * lineWeight(),
-				                               titleBlock());
+				                               makeTitleBlock());
 				if (!success) {
 					wxMessageBox("Failed to export SVG file.", "Export Error", wxOK | wxICON_ERROR);
 				}
@@ -1521,46 +1544,39 @@ void MainFrame::OnCopyToClipboard(wxCommandEvent& event) {
 	OnExportBitmap(event);
 }
 
-wxString MainFrame::suggestedCircuitName() const {
-	// With several pages the file name cannot say which problem this one is.
-	return canvases.size() == 1 ? wxFileName(openedFilename).GetName() : wxString();
-}
-
 cl::render::TitleBlock MainFrame::makeTitleBlock() const {
 	using cl::render::TitleFieldId;
-	cl::render::TitleBlock block;
-	auto add = [&block](TitleFieldId id, const char* label, const wxString& value) {
-		block.add(id, label, wxString(value).Trim(true).Trim(false).utf8_string());
-	};
+	const TitleBlockSettings& settings = appConfig().titleBlock;
+	const PageDetails& details = currentCanvas->pageDetails;
 
 	// Blank values are left out of the image, so "does not apply" is an empty string.
-	const PageDetails& details = currentCanvas->pageDetails;
-	add(TitleFieldId::Name, "Name", authorName);
-	add(TitleFieldId::Course, "Course", courseName);
-	add(TitleFieldId::Circuit, "Circuit",
-	    details.circuitNameEdited ? details.circuitName : suggestedCircuitName());
-	const char* status = "";
+	std::map<TitleFieldId, wxString> values;
+	values[TitleFieldId::Author] = wxString::FromUTF8(settings.author);
 	switch (details.status) {
 		case CircuitStatus::Unset:      break;
-		case CircuitStatus::Working:    status = "Working"; break;
-		case CircuitStatus::NotWorking: status = "Not working"; break;
-		case CircuitStatus::NotTested:  status = "Not tested"; break;
+		case CircuitStatus::Working:    values[TitleFieldId::Status] = "Working"; break;
+		case CircuitStatus::NotWorking: values[TitleFieldId::Status] = "Not working"; break;
+		case CircuitStatus::NotTested:  values[TitleFieldId::Status] = "Not tested"; break;
 	}
-	add(TitleFieldId::Status, "Status", status);
-	add(TitleFieldId::Notes, "Notes", details.notes);
+	values[TitleFieldId::Notes] = details.notes;
 
-	const bool saved = !openedFilename.empty();
-	add(TitleFieldId::FileName, "File", wxFileName(openedFilename).GetFullName());
-	wxString page;
+	if (!openedFilename.empty()) {
+		values[TitleFieldId::FileName] = wxFileName(openedFilename).GetFullName();
+		values[TitleFieldId::FileFormat] = wxString::Format("CDL v%d", loadedFileFormat);
+	}
 	for (size_t i = 0; canvases.size() > 1 && i < canvases.size(); i++)
 		if (canvases[i] == currentCanvas)
-			page = wxString::Format("%d of %d", (int)i + 1, (int)canvases.size());
-	add(TitleFieldId::Page, "Page", page);
-	add(TitleFieldId::Revision, "Revision", details.revision);
-	add(TitleFieldId::Date, "Date", wxDateTime::Now().Format("%Y-%m-%d %H:%M"));
-	add(TitleFieldId::AppVersion, "CedarLogic", VERSION_NUMBER());
-	add(TitleFieldId::FileFormat, "Format",
-	    saved ? wxString::Format("CDL v%d", loadedFileFormat) : wxString());
+			values[TitleFieldId::Page] = wxString::Format("%d of %d", (int)i + 1, (int)canvases.size());
+	values[TitleFieldId::Date] = wxDateTime::Now().Format("%Y-%m-%d %H:%M");
+	values[TitleFieldId::AppVersion] = VERSION_NUMBER();
+
+	cl::render::TitleBlock block;
+	block.enabled = settings.include;
+	block.layout = settings.layout;
+	for (const cl::render::TitleFieldInfo& info : cl::render::titleFieldInfos()) {
+		block.add(info.id, values[info.id].Trim(true).Trim(false).utf8_string());
+		block.setShown(info.id, settings.isShown(info.id));
+	}
 	return block;
 }
 
@@ -1681,6 +1697,14 @@ void MainFrame::saveSettings() {
 	conf->Write("WireConnVisible", settings.wireConnVisible);
 	conf->Write("GridlineVisible", settings.gridlineVisible);
 	conf->Write("RightClickRotate", settings.rightClickRotate);
+
+	const TitleBlockSettings &block = appConfig().titleBlock;
+	conf->Write("TitleBlockInclude", block.include);
+	conf->Write("TitleBlockLayout",
+	            block.layout == cl::render::TitleBlockLayout::Banner ? "banner" : "corner");
+	conf->Write("TitleBlockAuthor", wxString::FromUTF8(block.author));
+	for (const cl::render::TitleFieldInfo &field : cl::render::titleFieldInfos())
+		conf->Write(wxString("TitleBlockShow") + field.key, block.isShown(field.id));
 }
 
 void MainFrame::ResumeExecution() {
