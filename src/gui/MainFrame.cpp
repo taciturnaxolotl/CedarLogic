@@ -1759,6 +1759,10 @@ void MainFrame::saveSettings() {
 	conf->Write("TitleBlockAuthor", wxString::FromUTF8(block.author));
 	for (const cl::render::TitleFieldInfo &field : cl::render::titleFieldInfos())
 		conf->Write(wxString("TitleBlockShow") + field.key, block.isShown(field.id));
+
+	// To disk now. wx would do it while shutting down, but on Windows OnExit() ends
+	// the process before wx gets that far.
+	conf->Flush();
 }
 
 void MainFrame::ResumeExecution() {
