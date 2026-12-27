@@ -1763,6 +1763,40 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		return block;
 	};
 
+	// Say what is missing from the title blocks, if the user wants to know. False to go back.
+	auto confirmMissing = [&](const std::vector<GUICanvas*>& chosen) {
+		wxString list;
+		GUICanvas* firstPage = nullptr;
+		TitleFieldId first = TitleFieldId::Author;
+		for (GUICanvas* page : chosen) {
+			const CircuitStatus status = page->pageDetails.status;
+			const bool explain = status == CircuitStatus::NotWorking || status == CircuitStatus::NotTested;
+			for (TitleFieldId id : missingDetails(blockFor(page), explain, exporting)) {
+				const bool everyPage = id == TitleFieldId::Author;   // so say it once
+				if (everyPage && page != chosen.front()) continue;
+				if (!firstPage) {
+					firstPage = page;
+					first = id;
+				}
+				list += L"\n\u2022  ";
+				if (chosen.size() > 1 && !everyPage) list += wxString::Format("Page %d: ", pageNumber(page));
+				list += id == TitleFieldId::Author ? "There is no author."
+				      : id == TitleFieldId::Status ? "No status has been chosen. Does it work?"
+				      : status == CircuitStatus::NotWorking ? "It isn't working, but no note says why."
+				                                            : "It isn't tested, but no note says why.";
+			}
+		}
+		if (list.empty()) return true;
+		wxMessageDialog ask(&exportDialog, "Something is missing:\n" + list, "Before You Export",
+		                    wxOK | wxCANCEL | wxCANCEL_DEFAULT | wxICON_WARNING);
+		ask.SetOKCancelLabels("Export Anyway", "Go Back");
+		if (ask.ShowModal() == wxID_OK) return true;
+		if (firstPage != currentCanvas) showPage(firstPage);
+		(first == TitleFieldId::Author ? (wxWindow*)authorBox : first == TitleFieldId::Status
+			? (wxWindow*)statusChoice : (wxWindow*)notesBox)->SetFocus();
+		return false;
+	};
+
 	wxString savedPath;   // of the first one
 	int savedCount = 0;
 	bool copied = false;
@@ -1830,7 +1864,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		previewTimer.Stop();
 		storeDetails();
 		readOptions();
-		go();
+		if (confirmMissing(chosen)) go();
 	};
 	// The usual folder, made if it is not there yet. Blank if that cannot be done.
 	auto readyFolder = [&]() {
