@@ -57,7 +57,9 @@ ImageView::ImageView(wxWindow* parent, const wxImage& image, std::function<void(
 	SetCursor(wxCursor(wxCURSOR_HAND));
 	Bind(wxEVT_PAINT, &ImageView::onPaint, this);
 	Bind(wxEVT_MOUSEWHEEL, &ImageView::onWheel, this);
-	for (const auto& type : { wxEVT_LEFT_DOWN, wxEVT_LEFT_UP, wxEVT_MOTION, wxEVT_ENTER_WINDOW })
+	for (const auto& type : { wxEVT_LEFT_DOWN, wxEVT_LEFT_UP, wxEVT_MIDDLE_DOWN, wxEVT_MIDDLE_UP,
+	                          wxEVT_RIGHT_DOWN, wxEVT_RIGHT_UP, wxEVT_LEFT_DCLICK, wxEVT_MIDDLE_DCLICK,
+	                          wxEVT_RIGHT_DCLICK, wxEVT_MOTION, wxEVT_ENTER_WINDOW })
 		Bind(type, &ImageView::onMouse, this);
 	Bind(wxEVT_MOUSE_CAPTURE_LOST, [](wxMouseCaptureLostEvent&) {});   // the drag just ends
 	Bind(wxEVT_SIZE, [this](wxSizeEvent&) {
@@ -181,11 +183,12 @@ void ImageView::onWheel(wxMouseEvent& event) {
 
 void ImageView::onMouse(wxMouseEvent& event) {
 	if (event.Entering()) SetFocus();   // Windows sends the wheel to what has the focus
-	if (event.LeftDown()) {
+	if (event.ButtonDown() || event.ButtonDClick()) {   // any of the three buttons
 		dragFrom = event.GetPosition();
 		if (!HasCapture()) CaptureMouse();
-	} else if (event.LeftUp()) {
-		if (HasCapture()) ReleaseMouse();
+	} else if (event.ButtonUp()) {
+		if (HasCapture() && !event.LeftIsDown() && !event.MiddleIsDown() && !event.RightIsDown())
+			ReleaseMouse();
 	} else if (event.Dragging() && HasCapture()) {
 		const wxPoint moved = event.GetPosition() - dragFrom;
 		dragFrom = event.GetPosition();
