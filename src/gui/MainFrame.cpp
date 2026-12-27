@@ -2644,7 +2644,7 @@ bool MainFrame::renderToSvgSkia(const wxString &path, int width, int height,
 	style.showConnections = showConnections;
 	style.titleBlock = titleBlock;
 	return cl::render::skiaRenderToSvg(
-		path.ToStdString().c_str(), width, height,
+		path.utf8_string().c_str(), width, height,   // Skia expects UTF-8, on Windows too
 		[canvas, &style, width, height](cl::render::Scene &scene) {
 			canvas->renderToScene(scene, style, width, height);
 		}, strokeScale);
