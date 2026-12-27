@@ -36,8 +36,8 @@ static const std::size_t MAX_LINES = 3;
 const std::vector<TitleFieldInfo>& titleFieldInfos() {
 	static const std::vector<TitleFieldInfo> infos = {
 		{ TitleFieldId::Author, "Author", "Author(s)", "Who made the circuit", true },
-		{ TitleFieldId::Status, "Status", "Status", "Working, not working or not tested", false },
-		{ TitleFieldId::Notes, "Notes", "Notes", "Anything worth knowing, up to three lines", false },
+		{ TitleFieldId::Status, "Status", "Status", "Working, not working or not tested", true },
+		{ TitleFieldId::Notes, "Notes", "Notes", "Anything worth knowing, up to three lines", true },
 		{ TitleFieldId::FileName, "FileName", "File Name", "The .cdl file it came from", true },
 		{ TitleFieldId::Page, "Page", "Page", "Which tab it is, when there are several", true },
 		{ TitleFieldId::Date, "Date", "Date", "When it was exported", true },
