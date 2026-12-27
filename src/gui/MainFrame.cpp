@@ -1690,12 +1690,13 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	};
 	// The very image that would be exported, at its full size.
 	lookCloser = [&]() {
-		wxImage image;
+		ExportPicture picture;
 		{
 			wxBusyCursor wait;
-			image = getBitmap(readOptions(), makeTitleBlock(typed)).ConvertToImage();
+			const ImageOptions options = readOptions();
+			picture = exportPicture(exporting.format, options, makeTitleBlock(typed));
 		}
-		ExportViewer(&exportDialog, image).ShowModal();
+		ExportViewer(&exportDialog, picture, wxString(exporting.format).Upper()).ShowModal();
 	};
 
 	// Bind option changes to refresh preview
@@ -2649,6 +2650,28 @@ bool MainFrame::renderToSvgSkia(const wxString &path, int width, int height,
 	(void)titleBlock;
 	return false;
 #endif
+}
+
+ExportPicture MainFrame::exportPicture(const wxString& format, const ImageOptions& options,
+                                       const cl::render::TitleBlock& block) {
+	ExportPicture picture;
+#ifdef WITH_SKIA
+	if (format == "svg") {
+		GUICanvas* canvas = currentCanvas;
+		cl::render::RenderStyle style = exportStyle(options.grid, !options.color);
+		style.showConnections = options.connections;
+		style.titleBlock = block;
+		const GUICanvas::ExportSize size = canvas->exportSize(style, options.resolution, options.lineWeight);
+		picture.width = size.width;
+		picture.height = size.height;
+		picture.paint = cl::render::skiaRecord(size.width, size.height, [&](cl::render::Scene& scene) {
+			canvas->renderToScene(scene, style, size.width, size.height);
+		}, size.strokeScale);
+		return picture;
+	}
+#endif
+	picture.pixels = getBitmap(options, block).ConvertToImage();
+	return picture;
 }
 
 bool MainFrame::renderToPdfSkia(const wxString &path, int width, int height,

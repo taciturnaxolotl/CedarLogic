@@ -25,10 +25,18 @@ private:
 	wxBitmap picture;
 };
 
+// What an export looks like up close. One of the two is filled in.
+struct ExportPicture {
+	wxImage pixels;                                 // PNG and BMP
+	std::function<bool(int width, int height, double zoom, double left, double top,
+	                   unsigned char* rgb)> paint;  // SVG: sharp at any zoom
+	int width = 0, height = 0;
+};
+
 // An image to look at closely: the wheel zooms where the mouse is, dragging moves it.
 class ImageView : public wxWindow {
 public:
-	ImageView(wxWindow* parent, const wxImage& image, std::function<void()> onZoom);
+	ImageView(wxWindow* parent, const ExportPicture& picture, std::function<void()> onZoom);
 
 	double getZoom() const { return zoom; }   // screen pixels to one of the image's
 	void zoomBy(double factor);               // around the middle of the window
@@ -39,13 +47,15 @@ public:
 private:
 	wxSize screenSize() const;   // of this window, in the screen's own pixels
 	double fitZoom() const;
+	void samplePixels(const wxSize& size, unsigned char* out) const;
 	void zoomAt(double newZoom, double x, double y);   // keeping what is at x, y there
 	void keepInView();
 	void onPaint(wxPaintEvent&);
 	void onWheel(wxMouseEvent& event);
 	void onMouse(wxMouseEvent& event);
 
-	std::vector<wxImage> sizes;   // the image, then half as big each time
+	ExportPicture picture;
+	std::vector<wxImage> sizes;   // its pixels, then half as big each time
 	std::function<void()> zoomed;
 	double zoom, left, top;       // left, top: the image's point at the window's corner
 	bool fitted;
@@ -55,7 +65,8 @@ private:
 // Shows the image exactly as it will be exported.
 class ExportViewer : public wxDialog {
 public:
-	ExportViewer(wxWindow* parent, const wxImage& image);
+	// `format` is what to call it: "PNG", "SVG" or "BMP".
+	ExportViewer(wxWindow* parent, const ExportPicture& picture, const wxString& format);
 
 private:
 	ImageView* view;

@@ -343,17 +343,8 @@ bool skiaProbeToPng(const char* path, int width, int height) {
 	return SkPngEncoder::Encode(&out, pixmap, SkPngEncoder::Options{});
 }
 
-bool skiaRenderToRGB(int width, int height,
-                     const std::function<void(Scene&)>& draw,
-                     unsigned char* outRgb, float strokeScale) {
-	if (width <= 0 || height <= 0 || !outRgb) return false;
-	sk_sp<SkSurface> surface = SkiaBackend::rasterSurface(width, height);
-	if (!surface) return false;
-	surface->getCanvas()->clear(SK_ColorWHITE);
-
-	SkiaScene scene(surface->getCanvas(), SkiaBackend::defaultFont(), strokeScale);
-	draw(scene);
-
+// Copy a surface out as tightly packed RGB.
+static bool readRGB(SkSurface* surface, int width, int height, unsigned char* outRgb) {
 	// Read back straight into a tightly packed RGB buffer: wxImage owns its data
 	// as 3-byte RGB, so let Skia do the N32 -> RGB conversion during readPixels
 	// rather than unpacking by hand.
@@ -367,6 +358,43 @@ bool skiaRenderToRGB(int width, int height,
 		outRgb[i * 3 + 2] = tmp[i * 4 + 2];
 	}
 	return true;
+}
+
+bool skiaRenderToRGB(int width, int height,
+                     const std::function<void(Scene&)>& draw,
+                     unsigned char* outRgb, float strokeScale) {
+	if (width <= 0 || height <= 0 || !outRgb) return false;
+	sk_sp<SkSurface> surface = SkiaBackend::rasterSurface(width, height);
+	if (!surface) return false;
+	surface->getCanvas()->clear(SK_ColorWHITE);
+
+	SkiaScene scene(surface->getCanvas(), SkiaBackend::defaultFont(), strokeScale);
+	draw(scene);
+
+	return readRGB(surface.get(), width, height, outRgb);
+}
+
+VectorPicture skiaRecord(int width, int height, const std::function<void(Scene&)>& draw,
+                         float strokeScale) {
+	const SkRect bounds = SkRect::MakeIWH(width, height);
+	SkPictureRecorder recorder;
+	SkiaScene scene(recorder.beginRecording(bounds), SkiaBackend::defaultFont(), strokeScale);
+	draw(scene);
+	const sk_sp<SkPicture> picture = recorder.finishRecordingAsPicture();
+
+	return [picture, bounds](int width, int height, double zoom, double left, double top,
+	                         unsigned char* outRgb) {
+		sk_sp<SkSurface> surface = SkiaBackend::rasterSurface(width, height);
+		if (!surface || !picture) return false;
+		SkCanvas* canvas = surface->getCanvas();
+		canvas->clear(SK_ColorGRAY);
+		canvas->scale((float)zoom, (float)zoom);
+		canvas->translate((float)-left, (float)-top);
+		canvas->clipRect(bounds);
+		canvas->drawColor(SK_ColorWHITE);
+		canvas->drawPicture(picture);
+		return readRGB(surface.get(), width, height, outRgb);
+	};
 }
 
 bool skiaRenderToPng(const char* path, int width, int height,

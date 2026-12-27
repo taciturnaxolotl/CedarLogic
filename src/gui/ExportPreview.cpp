@@ -11,7 +11,8 @@
 
 static const int GLASS = 24;           // across the magnifying glass
 static const double ZOOM_STEP = 1.25;  // for each notch of the wheel
-static const double MAX_ZOOM = 8;
+static const double MAX_ZOOM = 8;      // by then the pixels are big squares
+static const double MAX_VECTOR_ZOOM = 40;
 
 ExportThumbnail::ExportThumbnail(wxWindow* parent, std::function<void()> onClick)
 	: wxWindow(parent, wxID_ANY) {
@@ -43,13 +44,17 @@ void ExportThumbnail::onPaint(wxPaintEvent&) {
 	dc.DrawBitmap(glass, size.x - corner, size.y - corner, true);
 }
 
-ImageView::ImageView(wxWindow* parent, const wxImage& image, std::function<void()> onZoom)
+ImageView::ImageView(wxWindow* parent, const ExportPicture& shown, std::function<void()> onZoom)
 	: wxWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxWANTS_CHARS),
-	  zoomed(onZoom), zoom(1), left(0), top(0), fitted(true) {
+	  picture(shown), zoomed(onZoom), zoom(1), left(0), top(0), fitted(true) {
 	// Shrinking an image a lot in one go skips thin lines. Starting from a copy that is
 	// at most twice too big does not.
-	sizes.push_back(image);
-	while (sizes.back().GetWidth() > 200 && sizes.back().GetHeight() > 200)
+	if (!picture.paint) {
+		sizes.push_back(picture.pixels);
+		picture.width = picture.pixels.GetWidth();
+		picture.height = picture.pixels.GetHeight();
+	}
+	while (!sizes.empty() && sizes.back().GetWidth() > 200 && sizes.back().GetHeight() > 200)
 		sizes.push_back(sizes.back().Scale((sizes.back().GetWidth() + 1) / 2,
 			(sizes.back().GetHeight() + 1) / 2, wxIMAGE_QUALITY_BOX_AVERAGE));
 
@@ -75,11 +80,11 @@ wxSize ImageView::screenSize() const {
 	              std::max(1, (int)std::lround(size.y * scale)));
 }
 
-// All of the image, but never bigger than it is.
+// All of the image, but pixels never bigger than they are.
 double ImageView::fitZoom() const {
 	const wxSize size = screenSize();
-	return std::min(1.0, std::min((double)size.x / sizes[0].GetWidth(),
-	                              (double)size.y / sizes[0].GetHeight()));
+	const double fill = std::min((double)size.x / picture.width, (double)size.y / picture.height);
+	return picture.paint ? fill : std::min(1.0, fill);
 }
 
 void ImageView::fit() {
@@ -90,7 +95,7 @@ void ImageView::fit() {
 }
 
 void ImageView::zoomAt(double newZoom, double x, double y) {
-	newZoom = std::max(fitZoom(), std::min(newZoom, MAX_ZOOM));
+	newZoom = std::max(fitZoom(), std::min(newZoom, picture.paint ? MAX_VECTOR_ZOOM : MAX_ZOOM));
 	left += x / zoom - x / newZoom;
 	top += y / zoom - y / newZoom;
 	zoom = newZoom;
@@ -120,14 +125,23 @@ void ImageView::keepInView() {
 		start = room <= 0 ? room / 2 : std::max(0.0, std::min(start, room));
 	};
 	const wxSize size = screenSize();
-	keep(left, size.x, sizes[0].GetWidth());
-	keep(top, size.y, sizes[0].GetHeight());
+	keep(left, size.x, picture.width);
+	keep(top, size.y, picture.height);
 	Refresh();
 }
 
 void ImageView::onPaint(wxPaintEvent&) {
 	wxAutoBufferedPaintDC dc(this);
 	const wxSize size = screenSize();
+	wxImage shown(size.x, size.y);
+	if (picture.paint) picture.paint(size.x, size.y, zoom, left, top, shown.GetData());
+	else samplePixels(size, shown.GetData());
+	wxBitmap bitmap(shown);
+	bitmap.SetScaleFactor(GetContentScaleFactor());
+	dc.DrawBitmap(bitmap, 0, 0);
+}
+
+void ImageView::samplePixels(const wxSize& size, unsigned char* out) const {
 	std::size_t level = 0;
 	while (level + 1 < sizes.size() && zoom * (2 << level) <= 1) level++;
 	const wxImage& from = sizes[level];
@@ -152,8 +166,6 @@ void ImageView::onPaint(wxPaintEvent&) {
 	const std::vector<Mix> columns = mixes(size.x, left, stepX, fromW);
 	const std::vector<Mix> rows = mixes(size.y, top, stepY, fromH);
 
-	wxImage shown(size.x, size.y, false);
-	unsigned char* out = shown.GetData();
 	for (const Mix& row : rows) {
 		const unsigned char* above = pixels + 3L * row.a * fromW;
 		const unsigned char* below = pixels + 3L * row.b * fromW;
@@ -169,9 +181,6 @@ void ImageView::onPaint(wxPaintEvent&) {
 			}
 		}
 	}
-	wxBitmap bitmap(shown);
-	bitmap.SetScaleFactor(GetContentScaleFactor());
-	dc.DrawBitmap(bitmap, 0, 0);
 }
 
 void ImageView::onWheel(wxMouseEvent& event) {
@@ -196,11 +205,11 @@ void ImageView::onMouse(wxMouseEvent& event) {
 	}
 }
 
-ExportViewer::ExportViewer(wxWindow* parent, const wxImage& image)
-	: wxDialog(parent, wxID_ANY, "Export Preview", wxDefaultPosition, wxDefaultSize,
+ExportViewer::ExportViewer(wxWindow* parent, const ExportPicture& picture, const wxString& format)
+	: wxDialog(parent, wxID_ANY, "Export Preview - " + format, wxDefaultPosition, wxDefaultSize,
 	           wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX), view(nullptr) {
 	zoomText = new wxStaticText(this, wxID_ANY, "");
-	view = new ImageView(this, image, [this]() {
+	view = new ImageView(this, picture, [this]() {
 		if (view) zoomText->SetLabel(wxString::Format("%d%%", (int)std::lround(view->getZoom() * 100)));
 	});
 

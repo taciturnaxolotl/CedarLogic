@@ -74,6 +74,8 @@ enum
 	ID_SIM_PUMP
 };
 
+struct ExportPicture;
+
 class MainFrame : public wxFrame {
 public:
     // ctor(s)
@@ -249,6 +251,9 @@ public:
 		int resolution;     // times the size on screen
 		float lineWeight;   // thickens every line on top of that (1 = as on screen)
 	};
+	// What the export will look like in `format`: "png", "bmp" or "svg".
+	ExportPicture exportPicture(const wxString& format, const ImageOptions& options,
+	                            const cl::render::TitleBlock& block);
 	bool saveImage(const wxString& path, const ImageOptions& options, const cl::render::TitleBlock& block);
 
 	//Julian: Added to simplify exporting and copying to clipboard
