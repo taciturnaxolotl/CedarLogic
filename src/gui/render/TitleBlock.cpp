@@ -6,8 +6,7 @@ namespace cl {
 namespace render {
 
 // Sizes in points, 1/72 of an inch, on a Letter page the image fills: that is how
-// these images are read, pasted into homework or printed. So the text is as easy to
-// read whatever the circuit, the window, or the export resolution.
+// these images are read, pasted into a document or printed.
 static const float LABEL_HEIGHT = 5.0f;
 static const float VALUE_HEIGHT = 7.0f;
 static const float LINE_GAP = 2.0f;
@@ -16,16 +15,15 @@ static const float CORNER_PADDING = 3.0f;    // around the text in each box
 static const float BANNER_PADDING = 4.5f;
 static const float EDGE_GAP = 4.0f;          // between the corner box and the image's edge
 static const float CLEARANCE = 5.0f;         // between the block and the circuit
+static const float MARGIN = 6.0f;            // between the circuit and the image's edge
 static const float RULE_WIDTH = 0.75f;       // the lines around and between the fields
 
-// The page inside one inch margins, in points.
+// The page inside one inch margins, in points: the most an image may take.
 static const float PAGE_WIDTH = 468.0f;
 static const float PAGE_HEIGHT = 648.0f;
 
-// The most of the image the block may take. Only an odd image, such as a very
-// flat one, gets this far; there the text gives way before the circuit does.
-static const float MAX_WIDTH_SHARE = 0.9f;
-static const float MAX_HEIGHT_SHARE = 0.5f;
+// The most points per grid square, so a lone gate does not fill a page.
+static const float MAX_CIRCUIT_SCALE = 24.0f;
 
 // Fields are laid out in columns; see columnsFor(). The corner box is this many
 // across. The banner is wider, so it gets more of about the same size.
@@ -116,11 +114,6 @@ std::vector<std::string> wrapText(const std::string& text, float pixelHeight, fl
 	}
 }
 
-// How many of the image's pixels make a point, once it fills the page.
-static float pixelsPerPoint(int deviceW, int deviceH) {
-	return std::max(deviceW / PAGE_WIDTH, deviceH / PAGE_HEIGHT);
-}
-
 // How many columns a field asks for. Each is about 17 points wide.
 static int columnsFor(TitleFieldId id) {
 	switch (id) {
@@ -146,19 +139,18 @@ struct Layout {
 	std::vector<Row> rows;
 	float width, height;
 	float padding;   // around the text in each cell
-	float scale;     // pixels per point
-	Layout() : width(0), height(0), padding(0), scale(0) {}
+	Layout() : width(0), height(0), padding(0) {}
 };
 
-static Layout layOut(const TitleBlock& block, int deviceW, int deviceH, MeasureText measure) {
+// `bannerWidth` is how wide a banner has to be; the corner box has its own width.
+static Layout layOut(const TitleBlock& block, float bannerWidth, MeasureText measure) {
 	Layout out;
 	const std::vector<TitleField> fields = block.visibleFields();
 	if (!block.enabled || fields.empty()) return out;
 
 	const bool corner = block.layout == TitleBlockLayout::Corner;
-	out.scale = pixelsPerPoint(deviceW, deviceH);
 	out.padding = corner ? CORNER_PADDING : BANNER_PADDING;
-	out.width = corner ? CORNER_WIDTH : deviceW / out.scale;
+	out.width = corner ? CORNER_WIDTH : bannerWidth;
 	int columns = CORNER_COLUMNS;
 	if (!corner) {
 		const int fit = (int)(out.width * CORNER_COLUMNS / CORNER_WIDTH);
@@ -195,77 +187,90 @@ static Layout layOut(const TitleBlock& block, int deviceW, int deviceH, MeasureT
 		out.rows.push_back(row);
 	}
 
-	// Scale it all down if it would take over the image.
-	float scale = std::min(out.scale, MAX_HEIGHT_SHARE * deviceH / out.height);
-	if (corner) scale = std::min(scale, MAX_WIDTH_SHARE * deviceW / out.width);
-	if (!corner && scale < out.scale) {   // the banner still reaches across
-		const float stretch = out.scale / scale;
-		out.width *= stretch;
-		for (Row& row : out.rows)
-			for (Cell& cell : row.cells) { cell.left *= stretch; cell.width *= stretch; }
-	}
-	out.scale = scale;
 	return out;
 }
 
-static Box boxFor(const TitleBlock& block, const Layout& layout, int deviceW, int deviceH) {
-	if (layout.rows.empty()) return Box();
-	const float h = layout.height * layout.scale;
-	if (block.layout == TitleBlockLayout::Banner)
-		return Box(0, deviceH - h, (float)deviceW, (float)deviceH);
-	const float right = deviceW - EDGE_GAP * layout.scale;
-	const float bottom = deviceH - EDGE_GAP * layout.scale;
-	return Box(right - layout.width * layout.scale, bottom - h, right, bottom);
+// The circuit at `scale`, in an image just big enough for it and its margins.
+static ExportPlan trimmed(float circuitW, float circuitH, float scale) {
+	ExportPlan plan;
+	plan.scale = scale;
+	plan.offX = plan.offY = MARGIN;
+	plan.width = circuitW * scale + 2 * MARGIN;
+	plan.height = circuitH * scale + 2 * MARGIN;
+	return plan;
 }
 
-Box titleBlockBox(const TitleBlock& block, int deviceW, int deviceH, MeasureText measure) {
-	return boxFor(block, layOut(block, deviceW, deviceH, measure), deviceW, deviceH);
+// Make room for a banner under the circuit.
+static ExportPlan withBanner(ExportPlan plan, const TitleBlock& block, MeasureText measure) {
+	const float width = std::max(plan.width, CORNER_WIDTH);
+	plan.offX += (width - plan.width) * 0.5f;
+	plan.width = width;
+	const float top = plan.height;
+	plan.height += layOut(block, width, measure).height;
+	plan.block = Box(0, top, width, plan.height);
+	return plan;
 }
 
-// The circuit centered in the area areaW x areaH, with a little room around it.
-static CircuitFit centered(float circuitW, float circuitH, float areaW, float areaH) {
-	CircuitFit fit;
-	fit.scale = 0.92f * std::min(areaW / circuitW, areaH / circuitH);
-	fit.offX = (areaW - circuitW * fit.scale) * 0.5f;
-	fit.offY = (areaH - circuitH * fit.scale) * 0.5f;
-	return fit;
+// Put a box in the bottom right corner, making the image taller only as far as the
+// parts of the circuit above the box need.
+static ExportPlan withBoxBelow(ExportPlan plan, const std::vector<Box>& parts, float boxW, float boxH) {
+	const float width = std::max(plan.width, boxW + 2 * EDGE_GAP);
+	plan.offX += (width - plan.width) * 0.5f;
+	plan.width = width;
+	const float left = width - EDGE_GAP - boxW;
+	float top = EDGE_GAP;
+	for (const Box& p : parts)
+		if (p.right * plan.scale + plan.offX > left - CLEARANCE)
+			top = std::max(top, p.bottom * plan.scale + plan.offY + CLEARANCE);
+	plan.height = std::max(plan.height, top + boxH + EDGE_GAP);
+	plan.block = Box(left, plan.height - EDGE_GAP - boxH, width - EDGE_GAP, plan.height - EDGE_GAP);
+	return plan;
 }
 
-static bool isClear(const std::vector<Box>& parts, const Box& block, const CircuitFit& fit) {
-	for (const Box& p : parts) {
-		const Box drawn(p.left * fit.scale + fit.offX, p.top * fit.scale + fit.offY,
-		                p.right * fit.scale + fit.offX, p.bottom * fit.scale + fit.offY);
-		if (drawn.overlaps(block)) return false;
+// The same, making the image wider instead.
+static ExportPlan withBoxBeside(ExportPlan plan, const std::vector<Box>& parts, float boxW, float boxH) {
+	const float height = std::max(plan.height, boxH + 2 * EDGE_GAP);
+	plan.offY += (height - plan.height) * 0.5f;
+	plan.height = height;
+	const float top = height - EDGE_GAP - boxH;
+	float left = EDGE_GAP;
+	for (const Box& p : parts)
+		if (p.bottom * plan.scale + plan.offY > top - CLEARANCE)
+			left = std::max(left, p.right * plan.scale + plan.offX + CLEARANCE);
+	plan.width = std::max(plan.width, left + boxW + EDGE_GAP);
+	plan.block = Box(plan.width - EDGE_GAP - boxW, top, plan.width - EDGE_GAP, height - EDGE_GAP);
+	return plan;
+}
+
+static bool fitsPage(const ExportPlan& plan) {
+	return plan.width <= PAGE_WIDTH + 0.01f && plan.height <= PAGE_HEIGHT + 0.01f;
+}
+
+ExportPlan planExport(float circuitW, float circuitH, const std::vector<Box>& parts,
+                      const TitleBlock& block, MeasureText measure) {
+	float scale = std::min(std::min((PAGE_WIDTH - 2 * MARGIN) / circuitW,
+	                                (PAGE_HEIGHT - 2 * MARGIN) / circuitH), MAX_CIRCUIT_SCALE);
+	const Layout layout = layOut(block, PAGE_WIDTH, measure);
+	if (layout.rows.empty()) return trimmed(circuitW, circuitH, scale);
+
+	// Start as large as the page allows and shrink a little at a time until the block
+	// fits on it too. A circuit wider than it is tall rarely has to shrink at all.
+	ExportPlan best;
+	for (int tries = 0; tries < 300; tries++, scale *= 0.98f) {
+		const ExportPlan bare = trimmed(circuitW, circuitH, scale);
+		if (block.layout == TitleBlockLayout::Banner) {
+			best = withBanner(bare, block, measure);
+			if (fitsPage(best)) break;
+			continue;
+		}
+		const ExportPlan below = withBoxBelow(bare, parts, layout.width, layout.height);
+		const ExportPlan beside = withBoxBeside(bare, parts, layout.width, layout.height);
+		// Of two that fit, the one with less empty space.
+		const bool belowWins = below.width * below.height <= beside.width * beside.height;
+		best = fitsPage(below) && (belowWins || !fitsPage(beside)) ? below : beside;
+		if (fitsPage(best)) break;
 	}
-	return true;
-}
-
-CircuitFit fitCircuit(float circuitW, float circuitH, const std::vector<Box>& parts,
-                      const Box& block, int deviceW, int deviceH) {
-	const float w = (float)deviceW, h = (float)deviceH;
-	const CircuitFit whole = centered(circuitW, circuitH, w, h);
-	if (block.empty()) return whole;
-
-	// Two places that always work: entirely above the block, or entirely beside it.
-	CircuitFit safe = centered(circuitW, circuitH, w, block.top);
-	if (block.left <= 0) return safe;   // a banner leaves nothing beside it
-	const CircuitFit beside = centered(circuitW, circuitH, block.left, h);
-	if (beside.scale > safe.scale) safe = beside;
-
-	// Often better: use the whole image, with the block in a corner the circuit
-	// leaves empty. Start full size, try a few positions, and shrink a little at a
-	// time until one is clear.
-	const float gap = CLEARANCE * pixelsPerPoint(deviceW, deviceH);
-	const Box keepOut(block.left - gap, block.top - gap, block.right + gap, block.bottom + gap);
-	for (float scale = whole.scale; scale >= safe.scale; scale *= 0.98f) {
-		const float middleX = (w - circuitW * scale) * 0.5f, leftX = 0.04f * w;
-		const float middleY = (h - circuitH * scale) * 0.5f, topY = 0.04f * h;
-		const CircuitFit tries[] = { { scale, middleX, middleY }, { scale, leftX, middleY },
-		                             { scale, middleX, topY }, { scale, leftX, topY } };
-		for (const CircuitFit& fit : tries)
-			if (isClear(parts, keepOut, fit)) return fit;
-	}
-	return safe;
+	return best;
 }
 
 // A straight line from a to b, drawn as a thin filled box. A stroke's width is
@@ -277,40 +282,39 @@ static void drawRule(Scene& scene, Point a, Point b, float width) {
 	               Point(std::max(a.x, b.x) + half, std::max(a.y, b.y) + half), Color(0, 0, 0));
 }
 
-void drawTitleBlock(Scene& scene, const TitleBlock& block, int deviceW, int deviceH,
-                    MeasureText measure) {
-	const Layout layout = layOut(block, deviceW, deviceH, measure);
-	const Box box = boxFor(block, layout, deviceW, deviceH);
-	if (box.empty()) return;
+void drawTitleBlock(Scene& scene, const TitleBlock& block, const ExportPlan& plan,
+                    const Transform& toDevice, MeasureText measure) {
+	if (plan.block.empty()) return;
+	const Box& box = plan.block;
+	const Layout layout = layOut(block, box.right - box.left, measure);
 
-	// Device pixels with y pointing up from the bottom edge: scene.text() expects
-	// y to point up, and would draw upside down otherwise.
-	Transform page;
-	page.d = -1;
-	page.f = (float)deviceH;
+	// Points, with y pointing up from the bottom edge: scene.text() expects y to
+	// point up, and would draw upside down otherwise.
+	Transform page = toDevice;
+	page.d = -toDevice.d;
+	page.f = toDevice.f + plan.height * toDevice.d;
 	scene.setViewport(page);
-	const float top = deviceH - box.top, bottom = deviceH - box.bottom;
+	const float top = plan.height - box.top, bottom = plan.height - box.bottom;
 
 	const bool ruled = block.layout == TitleBlockLayout::Corner;
 	scene.fillRect(Point(box.left, bottom), Point(box.right, top), Color(1, 1, 1));
 
-	const float scale = layout.scale;
-	const float rule = std::max(1.0f, RULE_WIDTH * scale);   // never thinner than a pixel
+	const float rule = std::max(1.0f / toDevice.a, RULE_WIDTH);   // never thinner than a pixel
 	for (const Row& row : layout.rows) {
-		const float rowTop = top - row.top * scale;
+		const float rowTop = top - row.top;
 		if (row.top == 0 || ruled)
 			drawRule(scene, Point(box.left, rowTop), Point(box.right, rowTop), rule);
 		for (const Cell& cell : row.cells) {
-			const float left = box.left + cell.left * scale;
+			const float left = box.left + cell.left;
 			if (ruled && cell.left > 0)
-				drawRule(scene, Point(left, rowTop), Point(left, rowTop - row.height * scale), rule);
-			const float x = left + layout.padding * scale;
-			float y = rowTop - layout.padding * scale;
-			scene.text(Point(x, y), cell.label.c_str(), LABEL_HEIGHT * scale, Color(0.4f, 0.4f, 0.4f));
-			y -= (LABEL_HEIGHT + LINE_GAP) * scale;
+				drawRule(scene, Point(left, rowTop), Point(left, rowTop - row.height), rule);
+			const float x = left + layout.padding;
+			float y = rowTop - layout.padding;
+			scene.text(Point(x, y), cell.label.c_str(), LABEL_HEIGHT, Color(0.4f, 0.4f, 0.4f));
+			y -= LABEL_HEIGHT + LINE_GAP;
 			for (const std::string& line : cell.lines) {
-				scene.text(Point(x, y), line.c_str(), VALUE_HEIGHT * scale, Color(0, 0, 0));
-				y -= (VALUE_HEIGHT + LINE_GAP) * scale;
+				scene.text(Point(x, y), line.c_str(), VALUE_HEIGHT, Color(0, 0, 0));
+				y -= VALUE_HEIGHT + LINE_GAP;
 			}
 		}
 	}

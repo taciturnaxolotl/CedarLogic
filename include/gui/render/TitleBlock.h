@@ -88,25 +88,26 @@ struct Box {
 	}
 };
 
-// Where the block goes in a deviceW x deviceH image. Empty when there is nothing
-// to draw.
-Box titleBlockBox(const TitleBlock& block, int deviceW, int deviceH, MeasureText measure);
-
-// Where to draw the circuit: a point p in it lands on p * scale + offset.
-struct CircuitFit {
-	float scale, offX, offY;
+// How an exported image is arranged. Everything is in points, 1/72 of an inch on
+// a Letter page the image is pasted into, with y pointing down from the top left.
+struct ExportPlan {
+	float width, height;       // of the whole image
+	float scale, offX, offY;   // a point p of the circuit lands on p * scale + offset
+	Box block;                 // empty when there is nothing to draw
+	ExportPlan() : width(0), height(0), scale(1), offX(0), offY(0) {}
 };
 
-// Fit a circuit circuitW x circuitH in size into the image, as large as it goes
-// without any of `parts` (its gates and wires, measured from the circuit's top
-// left corner) touching `block`.
-CircuitFit fitCircuit(float circuitW, float circuitH, const std::vector<Box>& parts,
-                      const Box& block, int deviceW, int deviceH);
+// Arrange a circuit circuitW x circuitH in size, with `parts` (its gates and wires,
+// measured from its top left corner), and a title block that touches none of them.
+// The circuit is as large as a page allows, and the image is trimmed to what is in
+// it. Depends on nothing else: not the window, and not the resolution.
+ExportPlan planExport(float circuitW, float circuitH, const std::vector<Box>& parts,
+                      const TitleBlock& block, MeasureText measure);
 
-// Draw the block at titleBlockBox(). Changes the scene's viewport; the caller sets
-// its own again afterwards.
-void drawTitleBlock(Scene& scene, const TitleBlock& block, int deviceW, int deviceH,
-                    MeasureText measure);
+// Draw the block where `plan` put it. `toDevice` maps the plan's points to pixels.
+// Changes the scene's viewport; the caller sets its own again afterwards.
+void drawTitleBlock(Scene& scene, const TitleBlock& block, const ExportPlan& plan,
+                    const Transform& toDevice, MeasureText measure);
 
 }  // namespace render
 }  // namespace cl

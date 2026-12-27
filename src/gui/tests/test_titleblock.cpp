@@ -19,9 +19,10 @@ float measure(const char* utf8, float pixelHeight) {
 struct RecordingScene : Scene {
 	struct Text { Point at; std::string text; float height; };
 	std::vector<Text> texts;
+	Transform viewport;
 	std::vector<Box> rules;   // black boxes: the block's lines
 	int strokes = 0;
-	void setViewport(const Transform&) override {}
+	void setViewport(const Transform& t) override { viewport = t; }
 	void pushTransform(const Transform&) override {}
 	void popTransform() override {}
 	void lines(const Point*, std::size_t, const Stroke&) override { strokes++; }
@@ -38,7 +39,16 @@ struct RecordingScene : Scene {
 };
 
 const TitleBlockLayout LAYOUTS[] = { TitleBlockLayout::Corner, TitleBlockLayout::Banner };
-const int SIZES[][2] = { {2576, 1342}, {600, 1400}, {3000, 500} };
+// Circuits of several shapes: wide, very tall, very flat, square, a single gate.
+const float SHAPES[][2] = { {136, 60}, {30, 300}, {300, 20}, {100, 100}, {6, 4} };
+
+// A circuit cut into 10 x 10 cells, keeping every `step`th one.
+std::vector<Box> cells(float w, float h, int step) {
+	std::vector<Box> parts;
+	for (int i = 0; i < 100; i += step)
+		parts.push_back(Box(i % 10 * w / 10, i / 10 * h / 10, (i % 10 + 1) * w / 10, (i / 10 + 1) * h / 10));
+	return parts;
+}
 
 TitleBlock blockWith(int count) {
 	TitleBlock block;
@@ -89,19 +99,6 @@ TEST_CASE("custom fields keep their own names and stay independent of built-in o
 	CHECK(block.visibleFields()[0].value == "Quartz");
 }
 
-TEST_CASE("the block takes no space when there is nothing to draw") {
-	for (TitleBlockLayout layout : LAYOUTS) {
-		TitleBlock block = blockWith(1);
-		block.layout = layout;
-		CHECK_FALSE(titleBlockBox(block, 2000, 1000, measure).empty());
-		block.setShown(TitleFieldId::Author, false);
-		CHECK(titleBlockBox(block, 2000, 1000, measure).empty());
-		block.setShown(TitleFieldId::Author, true);
-		block.enabled = false;
-		CHECK(titleBlockBox(block, 2000, 1000, measure).empty());
-	}
-}
-
 TEST_CASE("long text is cut short, on a whole character") {
 	CHECK(fitText("short", 1, 10, measure) == "short");
 	CHECK(fitText("much too long", 1, 8, measure) == "much ...");
@@ -120,12 +117,26 @@ TEST_CASE("notes wrap between words and give up after the last line") {
 	CHECK(wrapText("   ", 1, 5, 3, measure).empty());
 }
 
+TEST_CASE("the block takes no space when there is nothing to draw") {
+	const ExportPlan bare = planExport(136, 60, cells(136, 60, 1), TitleBlock(), measure);
+	CHECK(bare.block.empty());
+	for (TitleBlockLayout layout : LAYOUTS) {
+		TitleBlock block = blockWith(1);
+		block.layout = layout;
+		CHECK_FALSE(planExport(136, 60, cells(136, 60, 1), block, measure).block.empty());
+		block.setShown(TitleFieldId::Author, false);
+		const ExportPlan hidden = planExport(136, 60, cells(136, 60, 1), block, measure);
+		CHECK(hidden.block.empty());
+		CHECK(hidden.height == bare.height);
+	}
+}
+
 TEST_CASE("longer notes make the block taller, up to a point") {
 	auto heightWith = [](const std::string& notes) {
 		TitleBlock block;
 		block.enabled = true;
 		block.add(TitleFieldId::Notes, notes);
-		const Box box = titleBlockBox(block, 2000, 1500, measure);
+		const Box box = planExport(136, 60, cells(136, 60, 1), block, measure).block;
 		return box.bottom - box.top;
 	};
 	const std::string sentence = "The carry out is wrong. ";
@@ -133,29 +144,96 @@ TEST_CASE("longer notes make the block taller, up to a point") {
 	std::string longer, longest;
 	for (int i = 0; i < 20; i++) longer += sentence;
 	for (int i = 0; i < 200; i++) longest += sentence;
-	CHECK(heightWith(longest) == heightWith(longer));
+	CHECK(heightWith(longest) == doctest::Approx(heightWith(longer)));
 }
 
-TEST_CASE("text stays inside the block, clear of its neighbours") {
+TEST_CASE("the image is trimmed to a circuit that is as large as a page allows") {
+	for (auto& shape : SHAPES) {
+		CAPTURE(shape[0]);
+		const ExportPlan plan = planExport(shape[0], shape[1], {}, TitleBlock(), measure);
+		// The same margin on every side, and nothing else around the circuit.
+		CHECK(plan.width - shape[0] * plan.scale == doctest::Approx(2 * plan.offX));
+		CHECK(plan.height - shape[1] * plan.scale == doctest::Approx(2 * plan.offY));
+		CHECK(plan.offX == plan.offY);
+		const bool fillsPage = plan.width > 467 || plan.height > 647;
+		CHECK((fillsPage || plan.scale == 24));   // 24: a lone gate stays gate sized
+	}
+}
+
+TEST_CASE("the block, the circuit and the page never collide") {
 	for (TitleBlockLayout layout : LAYOUTS) {
-		for (auto& size : SIZES) {
+		for (auto& shape : SHAPES) {
+			for (int step = 1; step <= 5; step++) {
+				for (int count = 1; count <= 12; count += 3) {
+					CAPTURE(shape[0]);
+					CAPTURE(step);
+					CAPTURE(count);
+					TitleBlock block = blockWith(count);
+					block.layout = layout;
+					const std::vector<Box> parts = cells(shape[0], shape[1], step);
+					const ExportPlan plan = planExport(shape[0], shape[1], parts, block, measure);
+					CHECK(plan.width <= 468.1f);
+					CHECK(plan.height <= 648.1f);
+					CHECK(plan.block.left >= 0);
+					CHECK(plan.block.top >= 0);
+					CHECK(plan.block.right <= plan.width + 0.01f);
+					CHECK(plan.block.bottom <= plan.height + 0.01f);
+					for (const Box& p : parts) {
+						const Box drawn(p.left * plan.scale + plan.offX, p.top * plan.scale + plan.offY,
+						                p.right * plan.scale + plan.offX, p.bottom * plan.scale + plan.offY);
+						CHECK_FALSE(drawn.overlaps(plan.block));
+						CHECK(drawn.left >= 0);
+						CHECK(drawn.top >= 0);
+						CHECK(drawn.right <= plan.width);
+						CHECK(drawn.bottom <= plan.height);
+					}
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("the box uses a corner the circuit leaves empty") {
+	// An upside-down L, with its bottom right open.
+	const std::vector<Box> parts = { Box(0, 0, 100, 20), Box(0, 20, 20, 100) };
+	const ExportPlan without = planExport(100, 100, parts, TitleBlock(), measure);
+	const ExportPlan with = planExport(100, 100, parts, blockWith(4), measure);
+	CHECK(with.scale == without.scale);
+	CHECK(with.width == without.width);
+	CHECK(with.height == without.height);
+}
+
+TEST_CASE("a wide circuit keeps its full size with either layout") {
+	const ExportPlan without = planExport(136, 60, cells(136, 60, 1), TitleBlock(), measure);
+	for (TitleBlockLayout layout : LAYOUTS) {
+		TitleBlock block = blockWith(8);
+		block.layout = layout;
+		CHECK(planExport(136, 60, cells(136, 60, 1), block, measure).scale == without.scale);
+	}
+}
+
+TEST_CASE("text stays inside the block, clear of its neighbours, at a readable size") {
+	Transform toDevice;
+	toDevice.a = toDevice.d = 4;
+	for (TitleBlockLayout layout : LAYOUTS) {
+		for (auto& shape : SHAPES) {
 			for (int count = 1; count <= 12; count++) {
-				CAPTURE(size[0]);
+				CAPTURE(shape[0]);
 				CAPTURE(count);
 				TitleBlock block = blockWith(count);
 				block.layout = layout;
+				const ExportPlan plan = planExport(shape[0], shape[1], cells(shape[0], shape[1], 1), block, measure);
 				RecordingScene scene;
-				drawTitleBlock(scene, block, size[0], size[1], measure);
-				REQUIRE(scene.texts.size() >= (std::size_t)count * 2);   // more if notes wrap
-				const Box box = titleBlockBox(block, size[0], size[1], measure);
-				CHECK(box.left >= 0);
-				CHECK(box.top > 0);
+				drawTitleBlock(scene, block, plan, toDevice, measure);
+				REQUIRE(scene.texts.size() >= (std::size_t)count * 2);
+				CHECK(scene.viewport.f == doctest::Approx(plan.height * 4));   // y starts at the bottom
 				for (const auto& a : scene.texts) {
 					const float right = a.at.x + measure(a.text.c_str(), a.height);
-					CHECK(a.at.x > box.left);
-					CHECK(right < box.right);
-					CHECK(size[1] - a.at.y > box.top);
-					CHECK(size[1] - a.at.y + a.height < box.bottom);
+					CHECK(a.height >= 5);   // points, on the page
+					CHECK(a.at.x > plan.block.left);
+					CHECK(right < plan.block.right);
+					CHECK(plan.height - a.at.y > plan.block.top);
+					CHECK(plan.height - a.at.y + a.height < plan.block.bottom);
 					for (const auto& b : scene.texts)
 						if (b.at.y == a.at.y && b.at.x > a.at.x) CHECK(right < b.at.x);
 				}
@@ -164,95 +242,16 @@ TEST_CASE("text stays inside the block, clear of its neighbours") {
 	}
 }
 
-TEST_CASE("text is readable once the image fills a page, whatever the window") {
-	const int windows[][2] = { {2576, 1342}, {1600, 1000}, {800, 600}, {700, 700}, {600, 1000} };
-	for (TitleBlockLayout layout : LAYOUTS) {
-		for (auto& window : windows) {
-			for (int resolution : { 1, 4, 6 }) {
-				CAPTURE(window[0]);
-				CAPTURE(resolution);
-				const int w = window[0] * resolution, h = window[1] * resolution;
-				TitleBlock block = blockWith(8);
-				block.layout = layout;
-				RecordingScene scene;
-				drawTitleBlock(scene, block, w, h, measure);
-				// A Letter page inside its margins is 468 x 648 points.
-				const float pointsPerPixel = std::min(468.0f / w, 648.0f / h);
-				for (const auto& t : scene.texts) CHECK(t.height * pointsPerPixel > 4.9f);
-			}
-		}
-	}
-}
-
 TEST_CASE("lines are equally thin on the page at every resolution") {
-	for (TitleBlockLayout layout : LAYOUTS) {
-		for (int resolution : { 2, 4, 6 }) {
-			CAPTURE(resolution);
-			const int w = 1000 * resolution, h = 700 * resolution;
-			TitleBlock block = blockWith(4);
-			block.layout = layout;
-			RecordingScene scene;
-			drawTitleBlock(scene, block, w, h, measure);
-			CHECK(scene.strokes == 0);   // a stroke would grow with the resolution
-			REQUIRE_FALSE(scene.rules.empty());
-			for (const Box& r : scene.rules) {
-				const float width = std::min(r.right - r.left, r.bottom - r.top);
-				CHECK(width * 468.0f / w == doctest::Approx(0.75f).epsilon(0.01));
-			}
-		}
-	}
-}
-
-TEST_CASE("a circuit that leaves the corner empty keeps its full size") {
-	const Box corner = titleBlockBox(blockWith(4), 2000, 1000, measure);
-	const std::vector<Box> parts = { Box(0, 0, 200, 40), Box(0, 40, 40, 100) };   // an upside-down L
-	const CircuitFit without = fitCircuit(200, 100, parts, Box(), 2000, 1000);
-	const CircuitFit with = fitCircuit(200, 100, parts, corner, 2000, 1000);
-	CHECK(with.scale == without.scale);
-	CHECK(with.offX == without.offX);
-}
-
-TEST_CASE("a circuit already clear of the corner stays centered") {
-	// Tall, so it is just as large beside the box; it should still not be moved there.
-	const Box corner = titleBlockBox(blockWith(4), 2000, 1000, measure);
-	const std::vector<Box> parts = { Box(0, 0, 10, 100) };
-	const CircuitFit without = fitCircuit(10, 100, parts, Box(), 2000, 1000);
-	const CircuitFit with = fitCircuit(10, 100, parts, corner, 2000, 1000);
-	REQUIRE(without.offX + 10 * without.scale < corner.left);
-	CHECK(with.scale == without.scale);
-	CHECK(with.offX == without.offX);
-}
-
-TEST_CASE("no part of a circuit ever touches the block") {
-	// Circuits of several shapes, each filled solid and as a scatter of parts.
-	const float shapes[][2] = { {200, 100}, {30, 300}, {300, 20}, {100, 100}, {1, 1} };
-	for (TitleBlockLayout layout : LAYOUTS) {
-		for (auto& size : SIZES) {
-			for (auto& shape : shapes) {
-				for (int step = 1; step <= 5; step++) {
-					TitleBlock block = blockWith(8);
-					block.layout = layout;
-					const Box box = titleBlockBox(block, size[0], size[1], measure);
-					std::vector<Box> parts;
-					const float w = shape[0] / 10, h = shape[1] / 10;
-					for (int i = 0; i < 100; i += step)
-						parts.push_back(Box(i % 10 * w, i / 10 * h, (i % 10 + 1) * w, (i / 10 + 1) * h));
-					const CircuitFit fit = fitCircuit(shape[0], shape[1], parts, box, size[0], size[1]);
-					CAPTURE(size[0]);
-					CAPTURE(shape[0]);
-					CAPTURE(step);
-					CHECK(fit.scale > 0);
-					for (const Box& p : parts) {
-						const Box drawn(p.left * fit.scale + fit.offX, p.top * fit.scale + fit.offY,
-						                p.right * fit.scale + fit.offX, p.bottom * fit.scale + fit.offY);
-						CHECK_FALSE(drawn.overlaps(box));
-						CHECK(drawn.left >= 0);
-						CHECK(drawn.top >= 0);
-						CHECK(drawn.right <= size[0]);
-						CHECK(drawn.bottom <= size[1]);
-					}
-				}
-			}
-		}
+	const ExportPlan plan = planExport(136, 60, cells(136, 60, 1), blockWith(4), measure);
+	for (float resolution : { 2.0f, 4.0f, 6.0f }) {
+		Transform toDevice;
+		toDevice.a = toDevice.d = resolution;
+		RecordingScene scene;
+		drawTitleBlock(scene, blockWith(4), plan, toDevice, measure);
+		CHECK(scene.strokes == 0);   // a stroke would grow with the resolution
+		REQUIRE_FALSE(scene.rules.empty());
+		for (const Box& r : scene.rules)
+			CHECK(std::min(r.right - r.left, r.bottom - r.top) == doctest::Approx(0.75f).epsilon(0.01));
 	}
 }

@@ -25,6 +25,7 @@
 #endif
 
 
+#include <cmath>
 #include <wx/dnd.h>
 #include <cstring>
 
@@ -252,55 +253,85 @@ void GUICanvas::storeCommand(klsCommand *cmd) {
 	gCircuit->GetCommandProcessor()->Store((wxCommand *)cmd);
 }
 
-// Render the page
-// Render the whole page into the engine-neutral Scene (Workstream G). Fits the
-// circuit's world bounding box into a deviceW x deviceH viewport (y-flipped for a
-// top-left device origin), then emits every wire and gate.
+// The bounds of everything on the page, and of each gate and wire in it. Wires count
+// segment by segment: a long bent wire's bounding box is mostly empty space.
+GUICanvas::Shape GUICanvas::measureCircuit() {
+	std::vector<klsBBox> boxes;
+	for (auto it = gateList.begin(); it != gateList.end(); ++it) {
+		if (!it->second) continue;
+		boxes.push_back(it->second->getBBox());
+		boxes.push_back(it->second->getWorldDrawBBox());   // labels can stick out of the hit box
+	}
+	for (auto it = wireList.begin(); it != wireList.end(); ++it) {
+		if (!it->second) continue;
+		for (const auto& segment : it->second->getSegmentMap()) {
+			klsBBox b;
+			b.addPoint(segment.second.begin);
+			b.addPoint(segment.second.end);
+			boxes.push_back(b);
+		}
+	}
+	klsBBox world;
+	for (klsBBox& b : boxes)
+		if (!b.empty()) world.addBBox(b);
+
+	Shape shape;
+	if (world.empty()) {
+		shape.left = -50; shape.top = 50;
+		shape.width = shape.height = 100;
+		return shape;
+	}
+	shape.left = world.getLeft();
+	shape.top = world.getTop();
+	shape.width = std::max(1e-3f, world.getRight() - world.getLeft());
+	shape.height = std::max(1e-3f, world.getTop() - world.getBottom());
+	for (klsBBox& b : boxes)
+		if (!b.empty())
+			shape.parts.push_back(cl::render::Box(b.getLeft() - shape.left, shape.top - b.getTop(),
+			                                      b.getRight() - shape.left, shape.top - b.getBottom()));
+	return shape;
+}
+
+GUICanvas::ExportSize GUICanvas::exportSize(const cl::render::RenderStyle& style,
+                                            int resolution, float lineWeight) {
+	using namespace cl::render;
+	const Shape shape = measureCircuit();
+	const ExportPlan plan = planExport(shape.width, shape.height, shape.parts,
+	                                   style.titleBlock, measuredTextWidth);
+	const float pixelsPerPoint = resolution * 96.0f / 72.0f;   // 1x is a page on a 96 dpi screen
+	ExportSize size;
+	size.width = std::max(1, (int)std::lround(plan.width * pixelsPerPoint));
+	size.height = std::max(1, (int)std::lround(plan.height * pixelsPerPoint));
+
+	// Lines are sized in pixels, so they grow with the resolution. In a big circuit
+	// they also have to stay well under a grid square, or the small shapes inside
+	// gates fill in.
+	const float square = plan.scale * pixelsPerPoint;
+	size.strokeScale = std::max(1.0f, std::min(resolution * lineWeight,
+	                                           0.12f * square * std::sqrt(lineWeight)));
+	return size;
+}
+
+// Render the whole page into the engine-neutral Scene, arranged as planExport() says
+// and centered in a deviceW x deviceH image. exportSize() gives the size it fills
+// exactly.
 void GUICanvas::renderToScene(cl::render::Scene& scene,
                               const cl::render::RenderStyle& style,
                               int deviceW, int deviceH) {
 	using namespace cl::render;
 
-	klsBBox world;
-	for (auto it = gateList.begin(); it != gateList.end(); ++it)
-		if (it->second) world.addBBox(it->second->getBBox());
-	for (auto it = wireList.begin(); it != wireList.end(); ++it)
-		if (it->second) world.addBBox(it->second->getBBox());
+	const Shape shape = measureCircuit();
+	const ExportPlan plan = planExport(shape.width, shape.height, shape.parts,
+	                                   style.titleBlock, measuredTextWidth);
+	const float minX = shape.left, maxY = shape.top;
 
-	float minX, minY, maxX, maxY;
-	if (world.empty()) { minX = minY = -50; maxX = maxY = 50; }
-	else { minX = world.getLeft(); maxX = world.getRight();
-	       minY = world.getBottom(); maxY = world.getTop(); }
-
-	float worldW = std::max(1e-3f, maxX - minX);
-	float worldH = std::max(1e-3f, maxY - minY);
-	// What each gate and wire covers, so the title block can sit in a corner the
-	// circuit leaves empty. Wires count segment by segment: a long bent wire's
-	// bounding box is mostly empty space.
-	std::vector<Box> parts;
-	if (style.titleBlock.enabled) {
-		auto addPart = [&parts, minX, maxY](klsBBox b) {
-			parts.push_back(Box(b.getLeft() - minX, maxY - b.getTop(),
-			                    b.getRight() - minX, maxY - b.getBottom()));
-		};
-		for (auto it = gateList.begin(); it != gateList.end(); ++it) {
-			if (!it->second) continue;
-			addPart(it->second->getBBox());
-			addPart(it->second->getWorldDrawBBox());   // labels can stick out of the hit box
-		}
-		for (auto it = wireList.begin(); it != wireList.end(); ++it) {
-			if (!it->second) continue;
-			for (const auto& segment : it->second->getSegmentMap()) {
-				klsBBox b;
-				b.addPoint(segment.second.begin);
-				b.addPoint(segment.second.end);
-				addPart(b);
-			}
-		}
-	}
-	const Box blockBox = titleBlockBox(style.titleBlock, deviceW, deviceH, measuredTextWidth);
-	const CircuitFit fit = fitCircuit(worldW, worldH, parts, blockBox, deviceW, deviceH);
-	const float scale = fit.scale, offX = fit.offX, offY = fit.offY;
+	Transform toDevice;   // the plan's points -> pixels
+	toDevice.a = toDevice.d = std::min(deviceW / plan.width, deviceH / plan.height);
+	toDevice.e = (deviceW - plan.width * toDevice.a) * 0.5f;
+	toDevice.f = (deviceH - plan.height * toDevice.d) * 0.5f;
+	const float scale = plan.scale * toDevice.a;
+	const float offX = plan.offX * toDevice.a + toDevice.e;
+	const float offY = plan.offY * toDevice.d + toDevice.f;
 
 	// world -> device: x' = (x - minX)*scale + offX ; y' = (maxY - y)*scale + offY
 	Transform t;
@@ -316,8 +347,8 @@ void GUICanvas::renderToScene(cl::render::Scene& scene,
 	scene.setViewport(t);
 	drawGridInto(scene, style, scale, gMinX, gMinY, gMaxX, gMaxY);
 	// The circuit goes on last, so the title block can never paint over it.
-	if (!blockBox.empty()) {
-		drawTitleBlock(scene, style.titleBlock, deviceW, deviceH, measuredTextWidth);
+	if (!plan.block.empty()) {
+		drawTitleBlock(scene, style.titleBlock, plan, toDevice, measuredTextWidth);
 		scene.setViewport(t);
 	}
 	drawCircuitInto(scene, style);

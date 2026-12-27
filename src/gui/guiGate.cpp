@@ -373,6 +373,7 @@ void guiGate::insertLine( float x1, float y1, float x2, float y2, int labelGroup
 klsBBox guiGate::getWorldDrawBBox( void ) {
 	klsBBox model = getModelDrawBBox();
 	klsBBox world;
+	if (model.empty()) return world;
 	world.addPoint( modelToWorld( model.getTopLeft() ) );
 	world.addPoint( modelToWorld( model.getTopRight() ) );
 	world.addPoint( modelToWorld( model.getBottomLeft() ) );

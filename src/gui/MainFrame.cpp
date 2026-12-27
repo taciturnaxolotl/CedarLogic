@@ -1478,13 +1478,12 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 
 	exportDialog.SetSizer(mainSizer);
 
-	// Preview update helper — renders at full canvas resolution and downscales for crisp preview
+	// Preview update helper — renders at 1x and downscales
 	double contentScaleFactor = exportDialog.GetContentScaleFactor();
 	auto updatePreview = [&]() {
 		bool showGrid = gridCheck->GetValue();
 		bool noColor = bwRadio->GetValue();
 
-		// Render at native canvas size (1:1 with what the user sees)
 		wxBitmap bmp = getBitmap(showGrid, noColor, 1, lineWeight(), makeTitleBlock(typed));
 		wxImage img = bmp.ConvertToImage();
 
@@ -1585,13 +1584,14 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 
 			if (ext == "svg") {
 				// Vector SVG through the Scene seam (Skia) -- the same renderer
-				// the canvas uses, so the export is faithful. The page is the
-				// canvas size x the chosen multiplier; SVG stays crisp anyway.
-				wxSize sz = currentCanvas->GetClientSize();
-				bool success = renderToSvgSkia(path, sz.GetWidth() * multiplier,
-				                               sz.GetHeight() * multiplier,
-				                               showGrid, useNoColor, multiplier * lineWeight(),
-				                               makeTitleBlock(typed));
+				// the canvas uses, so the export is faithful.
+				const cl::render::TitleBlock block = makeTitleBlock(typed);
+				cl::render::RenderStyle style;
+				style.titleBlock = block;
+				const GUICanvas::ExportSize size =
+					currentCanvas->exportSize(style, multiplier, lineWeight());
+				bool success = renderToSvgSkia(path, size.width, size.height,
+				                               showGrid, useNoColor, size.strokeScale, block);
 				if (!success) {
 					wxMessageBox("Failed to export SVG file.", "Export Error", wxOK | wxICON_ERROR);
 				}
@@ -1689,23 +1689,21 @@ wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float
 	// offscreen-GL readback: no second (unshared) GL context, and the same
 	// renderer as the screen, so an export matches what the canvas shows.
 	// noColor renders gates/wires as black line drawings, for printing.
-	wxSize imageSize = currentCanvas->GetClientSize();
-	const int w = imageSize.GetWidth() * multiplier;
-	const int h = imageSize.GetHeight() * multiplier;
+	GUICanvas *canvas = currentCanvas;
+	cl::render::RenderStyle style = noColor ? cl::render::RenderStyle::print()
+	                                        : cl::render::RenderStyle::screen();
+	style.showGrid = withGrid;
+	// print() turns the title block on; the export dialog decides instead.
+	style.titleBlock = titleBlock;
+	const GUICanvas::ExportSize size = canvas->exportSize(style, multiplier, lineWeight);
+	const int w = size.width, h = size.height;
 	wxImage circuitImage(w, h);
 	{
-		GUICanvas *canvas = currentCanvas;
-		cl::render::RenderStyle style = noColor ? cl::render::RenderStyle::print()
-		                                        : cl::render::RenderStyle::screen();
-		style.showGrid = withGrid;
-		// print() turns the title block on; the export dialog decides instead.
-		style.titleBlock = titleBlock;
 		if (!cl::render::skiaRenderToRGB(w, h,
 				[canvas, &style, w, h](cl::render::Scene &scene) {
 					canvas->renderToScene(scene, style, w, h);
 				},
-				// Lines are sized in pixels, so they grow with the image or an export at 4x draws them 4x thinner.
-				circuitImage.GetData(), multiplier * lineWeight)) {
+				circuitImage.GetData(), size.strokeScale)) {
 			circuitImage.Clear(0xFF);   // white, so a failure exports blank not garbage
 		}
 	}
