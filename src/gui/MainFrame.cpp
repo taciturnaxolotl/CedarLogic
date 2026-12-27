@@ -1568,6 +1568,17 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 			exportDialog.Move(at.x, std::max(screen.y, screen.GetBottom() - at.height + 1));
 	};
 
+	auto resolution = [=]() { return screen2x->GetValue() ? 2 : (print4x->GetValue() ? 4 : 6); };
+	auto readOptions = [&]() {
+		for (size_t i = 0; i < formats.size(); i++)
+			if (formatRadios[i]->GetValue()) exporting.format = formats[i].ToStdString();
+		exporting.grid = gridCheck->GetValue();
+		exporting.color = colorRadio->GetValue();
+		exporting.bold = boldLines->GetValue();
+		exporting.resolution = resolution();
+		return ImageOptions{ exporting.grid, exporting.color, exporting.resolution, lineWeight() };
+	};
+
 	auto updatePreview = [&]() {
 		// What the rest of the dialog leaves of the screen.
 		thumbnail->SetMinSize(wxSize(0, 0));
@@ -1582,8 +1593,9 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		const int height = std::max(120, std::min(std::max(room, std::min(room + scrolling, 220)), previewMaxH));
 
 		const double contentScaleFactor = exportDialog.GetContentScaleFactor();   // 2 on a Retina display
-		wxBitmap picture = getBitmap(gridCheck->GetValue(), bwRadio->GetValue(), 1, lineWeight(),
-			makeTitleBlock(typed), wxSize(previewMaxW, height) * contentScaleFactor);
+		ImageOptions options = readOptions();
+		options.resolution = 1;
+		wxBitmap picture = getBitmap(options, makeTitleBlock(typed), wxSize(previewMaxW, height) * contentScaleFactor);
 		picture.SetScaleFactor(contentScaleFactor);
 		thumbnail->setBitmap(picture);
 		thumbnail->SetMinSize(wxSize((int)std::ceil(picture.GetWidth() / contentScaleFactor),
@@ -1597,8 +1609,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		wxImage image;
 		{
 			wxBusyCursor wait;
-			image = getBitmap(gridCheck->GetValue(), bwRadio->GetValue(), resolution(), lineWeight(),
-			                  makeTitleBlock(typed)).ConvertToImage();
+			image = getBitmap(readOptions(), makeTitleBlock(typed)).ConvertToImage();
 		}
 		ExportViewer(&exportDialog, image).ShowModal();
 	};
@@ -1800,24 +1811,24 @@ cl::render::TitleBlock MainFrame::makeTitleBlock(
 	return block;
 }
 
-wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float lineWeight,
-                              const cl::render::TitleBlock& titleBlock, wxSize within) {
+wxBitmap MainFrame::getBitmap(const ImageOptions& options, const cl::render::TitleBlock& titleBlock,
+                              wxSize within) {
 	bool gridlineVisible = appConfig().appSettings.gridlineVisible;
-	appConfig().appSettings.gridlineVisible = withGrid;
+	appConfig().appSettings.gridlineVisible = options.grid;
 	renderMode().doingBitmapExport = true;
 
 	// Render through Skia into an offscreen raster surface. This replaces the old
 	// offscreen-GL readback: no second (unshared) GL context, and the same
 	// renderer as the screen, so an export matches what the canvas shows.
-	// noColor renders gates/wires as black line drawings, for printing.
+	// Without color, gates and wires are black line drawings, for printing.
 	GUICanvas *canvas = currentCanvas;
-	cl::render::RenderStyle style = noColor ? cl::render::RenderStyle::print()
-	                                        : cl::render::RenderStyle::screen();
-	style.showGrid = withGrid;
+	cl::render::RenderStyle style = options.color ? cl::render::RenderStyle::screen()
+	                                              : cl::render::RenderStyle::print();
+	style.showGrid = options.grid;
 	// print() turns the title block on; the export dialog decides instead.
 	style.titleBlock = titleBlock;
 	style.showSelection = false;   // selection never belongs in an exported file
-	const GUICanvas::ExportSize size = canvas->exportSize(style, multiplier, lineWeight);
+	const GUICanvas::ExportSize size = canvas->exportSize(style, options.resolution, options.lineWeight);
 	int w = size.width, h = size.height;
 	float strokeScale = size.strokeScale;
 	if (within.x > 0 && within.y > 0) {

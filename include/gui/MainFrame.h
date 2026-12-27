@@ -243,10 +243,16 @@ public:
 	// Let the user change the title block settings. False if they cancel.
 	bool editTitleBlockSettings(wxWindow* parent);
 
+	// How to draw an exported image.
+	struct ImageOptions {
+		bool grid, color;
+		int resolution;     // times the size on screen
+		float lineWeight;   // thickens every line on top of that (1 = as on screen)
+	};
+
 	//Julian: Added to simplify exporting and copying to clipboard
-	// `lineWeight` thickens every line on top of the resolution multiplier (1 = as on screen).
-	wxBitmap getBitmap(bool withGrid, bool noColor = false, int multiplier = 2, float lineWeight = 1.0f,
-	                   const cl::render::TitleBlock& titleBlock = cl::render::TitleBlock(),
+	// `within`, if given, is the size to fit it in instead.
+	wxBitmap getBitmap(const ImageOptions& options, const cl::render::TitleBlock& titleBlock,
 	                   wxSize within = wxDefaultSize);
 	
 private:
