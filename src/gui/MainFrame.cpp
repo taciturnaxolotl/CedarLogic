@@ -52,6 +52,7 @@
 #include "migrate.hpp"   // cl::LoadResult, held across the validate/apply split
 #include "OscopeFrame.h"
 #include "SettingsDialog.h"
+#include "ExportPreview.h"
 #include "TitleBlockConfig.h"
 #include "TitleBlockDialog.h"
 #include "wx/docview.h"
@@ -1256,9 +1257,9 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 
 	// Preview panel — sized dynamically on first render. It gets taller if there is room.
 	const int previewMaxW = 560, previewMinH = 220, previewMaxH = 340;
-	wxStaticBitmap* previewBitmap = new wxStaticBitmap(&exportDialog, wxID_ANY, wxNullBitmap,
-		wxDefaultPosition, wxDefaultSize);
-	mainSizer->Add(previewBitmap, 0, wxALL | wxALIGN_CENTER_HORIZONTAL, 15);
+	std::function<void()> lookCloser;   // once there is something to look at
+	ExportThumbnail* thumbnail = new ExportThumbnail(&exportDialog, [&lookCloser]() { lookCloser(); });
+	mainSizer->Add(thumbnail, 0, wxALL | wxALIGN_CENTER_HORIZONTAL, 15);
 
 	// Grid option
 	wxCheckBox* gridCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include grid lines");
@@ -1519,7 +1520,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 
 	auto updatePreview = [&]() {
 		// What the rest of the dialog leaves of the screen.
-		previewBitmap->SetMinSize(wxSize(0, 0));
+		thumbnail->SetMinSize(wxSize(0, 0));
 		const wxSize allDetails = detailsGrid->CalcMin();
 		detailsPanel->SetMinSize(allDetails);
 		detailsPanel->Show(allDetails.y > 0);
@@ -1531,10 +1532,22 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		wxBitmap picture = getBitmap(gridCheck->GetValue(), bwRadio->GetValue(), 1, lineWeight(),
 			makeTitleBlock(typed), wxSize(previewMaxW, height) * contentScaleFactor);
 		picture.SetScaleFactor(contentScaleFactor);
-		previewBitmap->SetBitmap(picture);
-		previewBitmap->SetMinSize(wxSize((int)std::ceil(picture.GetWidth() / contentScaleFactor),
+		thumbnail->setBitmap(picture);
+		thumbnail->SetMinSize(wxSize((int)std::ceil(picture.GetWidth() / contentScaleFactor),
 		                             (int)std::ceil(picture.GetHeight() / contentScaleFactor)));
 		fitToScreen();
+	};
+
+	auto resolution = [=]() { return screen2x->GetValue() ? 2 : (print4x->GetValue() ? 4 : 6); };
+	// The very image that would be exported, at its full size.
+	lookCloser = [&]() {
+		wxImage image;
+		{
+			wxBusyCursor wait;
+			image = getBitmap(gridCheck->GetValue(), bwRadio->GetValue(), resolution(), lineWeight(),
+			                  makeTitleBlock(typed)).ConvertToImage();
+		}
+		ExportViewer(&exportDialog, image).ShowModal();
 	};
 
 	// Bind option changes to refresh preview
@@ -1584,7 +1597,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	// Get user choices
 	bool showGrid = gridCheck->GetValue();
 	bool useNoColor = bwRadio->GetValue();
-	int multiplier = screen2x->GetValue() ? 2 : (print4x->GetValue() ? 4 : 6);
+	int multiplier = resolution();
 
 	// Generate bitmap
 	wxBitmap bitmap = getBitmap(showGrid, useNoColor, multiplier, lineWeight(), makeTitleBlock(typed));
