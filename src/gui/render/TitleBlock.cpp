@@ -37,8 +37,8 @@ const std::vector<TitleFieldInfo>& titleFieldInfos() {
 		{ TitleFieldId::FileName, "FileName", "Title", "What the circuit is called; its file's name to begin with", true },
 		{ TitleFieldId::Page, "Page", "Page", "Which page it is, when there are several", true },
 		{ TitleFieldId::Date, "Date", "Date", "When it was exported", true },
-		{ TitleFieldId::AppVersion, "AppVersion", "CedarLogic Version", "The version of this program", true },
-		{ TitleFieldId::FileFormat, "FileFormat", "File Format", "The kind of .cdl file: v1, v2 or v3", true },
+		{ TitleFieldId::AppVersion, "AppVersion", "CedarLogic Version", "The version of this program", false },
+		{ TitleFieldId::FileFormat, "FileFormat", "File Format", "The kind of .cdl file: v1, v2 or v3", false },
 	};
 	return infos;
 }
