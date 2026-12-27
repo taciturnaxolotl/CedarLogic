@@ -1511,6 +1511,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		}
 		detailsPanel->FitInside();
 		exportDialog.Fit();
+		exportDialog.Layout();   // the preview's shape can change while the dialog's does not
 		const wxRect at = exportDialog.GetRect();
 		if (at.GetBottom() > screen.GetBottom())   // grown past the edge
 			exportDialog.Move(at.x, std::max(screen.y, screen.GetBottom() - at.height + 1));
