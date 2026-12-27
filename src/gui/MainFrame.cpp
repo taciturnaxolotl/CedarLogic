@@ -227,7 +227,7 @@ MainFrame::MainFrame(const wxString& title, string cmdFilename)
 	editMenu->Append(wxID_COPY, "Copy\tCtrl+C", "Copy selection to clipboard");
 	editMenu->Append(wxID_PASTE, "Paste\tCtrl+V", "Paste selection from clipboard");
 	editMenu->AppendSeparator();
-	editMenu->Append(Edit_TitleBlock, "&Title Block Settings...", "Choose what exported images say about a circuit");
+	editMenu->Append(Edit_TitleBlock, "&Export Settings...", "Choose what exported images say and where they go");
 	// wxID_PREFERENCES, not an id of our own: that is what makes macOS lift this
 	// into the application menu as "Settings..." with its usual Cmd+, -- which
 	// is where a Mac user looks for it, rather than under View. Windows and GTK
@@ -932,10 +932,15 @@ void MainFrame::OnPreferences(wxCommandEvent& event) {
 
 void MainFrame::OnTitleBlockSettings(wxCommandEvent& WXUNUSED(event)) { editTitleBlockSettings(this); }
 
+static wxString downloadsFolder() {
+	return wxStandardPaths::Get().GetUserDir(wxStandardPaths::Dir_Downloads);
+}
+
 bool MainFrame::editTitleBlockSettings(wxWindow* parent) {
-	TitleBlockDialog dialog(parent, appConfig().titleBlock);
+	TitleBlockDialog dialog(parent, appConfig().titleBlock, appConfig().exporting, downloadsFolder());
 	if (dialog.ShowModal() != wxID_OK) return false;
 	appConfig().titleBlock = dialog.getSettings();
+	appConfig().exporting = dialog.getExporting();
 	saveSettings();
 	return true;
 }

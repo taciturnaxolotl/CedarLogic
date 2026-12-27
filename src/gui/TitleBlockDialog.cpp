@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <utility>
 #include <wx/msgdlg.h>
+#include <wx/notebook.h>
+#include <wx/panel.h>
 #include <wx/radiobut.h>
 #include <wx/sizer.h>
 
@@ -13,25 +15,28 @@ using cl::render::titleBlockPlaces;
 using cl::render::titleFieldInfo;
 using cl::render::titleFieldInfos;
 
-TitleBlockDialog::TitleBlockDialog(wxWindow* parent, const TitleBlockSettings& settings)
-	: wxDialog(parent, wxID_ANY, "Title Block Settings"), original(settings),
-	  nextCustomId(settings.nextCustomId) {
+static wxStaticText* heading(wxWindow* parent, const wxString& text) {
+	wxStaticText* label = new wxStaticText(parent, wxID_ANY, text);
+	label->SetFont(label->GetFont().Bold());
+	return label;
+}
 
-	auto heading = [this](const wxString& text) {
-		wxStaticText* label = new wxStaticText(this, wxID_ANY, text);
-		label->SetFont(label->GetFont().Bold());
-		return label;
-	};
+TitleBlockDialog::TitleBlockDialog(wxWindow* parent, const TitleBlockSettings& settings,
+                                   const ExportSettings& exporting, const wxString& folder)
+	: wxDialog(parent, wxID_ANY, "Export Settings"), original(settings),
+	  nextCustomId(settings.nextCustomId), originalExporting(exporting), defaultFolder(folder) {
+	wxNotebook* book = new wxNotebook(this, wxID_ANY);
+	wxPanel* tab = new wxPanel(book);
 
 	wxFlexGridSizer* details = new wxFlexGridSizer(2, 6, 12);
 	details->AddGrowableCol(1, 1);
-	auto addRow = [this, details](const wxString& label, wxWindow* control) {
-		details->Add(new wxStaticText(this, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
+	auto addRow = [tab, details](const wxString& label, wxWindow* control) {
+		details->Add(new wxStaticText(tab, wxID_ANY, label), 0, wxALIGN_CENTER_VERTICAL);
 		details->Add(control, 0, wxEXPAND);
 	};
-	authorCtrl = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(settings.author));
+	authorCtrl = new wxTextCtrl(tab, wxID_ANY, wxString::FromUTF8(settings.author));
 	addRow("Author(s)", authorCtrl);
-	placeCtrl = new wxChoice(this, wxID_ANY);
+	placeCtrl = new wxChoice(tab, wxID_ANY);
 	for (const TitleBlockPlaceInfo& info : titleBlockPlaces()) placeCtrl->Append(info.name);
 	placeCtrl->SetSelection((int)settings.place);
 	addRow("Corner", placeCtrl);
@@ -39,11 +44,11 @@ TitleBlockDialog::TitleBlockDialog(wxWindow* parent, const TitleBlockSettings& s
 	for (const TitleBlockSettings::FieldRef& ref : settings.orderedFields())
 		rows.push_back({ ref.id, ref.customId ? *settings.findCustom(ref.customId) : CustomTitleField() });
 
-	list = new wxCheckListBox(this, wxID_ANY, wxDefaultPosition,
+	list = new wxCheckListBox(tab, wxID_ANY, wxDefaultPosition,
 	                          wxSize(GetCharWidth() * 45, GetCharHeight() * 16));
 	wxBoxSizer* buttons = new wxBoxSizer(wxVERTICAL);
-	auto addButton = [this, buttons](const wxString& label, void (TitleBlockDialog::*action)()) {
-		wxButton* button = new wxButton(this, wxID_ANY, label);
+	auto addButton = [this, tab, buttons](const wxString& label, void (TitleBlockDialog::*action)()) {
+		wxButton* button = new wxButton(tab, wxID_ANY, label);
 		button->Bind(wxEVT_BUTTON, [this, action](wxCommandEvent&) { (this->*action)(); });
 		buttons->Add(button, 0, wxEXPAND | wxBOTTOM, 6);
 		return button;
@@ -62,24 +67,84 @@ TitleBlockDialog::TitleBlockDialog(wxWindow* parent, const TitleBlockSettings& s
 	wxBoxSizer* fields = new wxBoxSizer(wxHORIZONTAL);
 	fields->Add(list, 1, wxEXPAND | wxRIGHT, 10);
 	fields->Add(buttons, 0, wxEXPAND);
-	meaning = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+	meaning = new wxStaticText(tab, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
 	                           wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
 
 	wxBoxSizer* top = new wxBoxSizer(wxVERTICAL);
-	top->Add(heading("Used for every circuit"), 0, wxLEFT | wxRIGHT | wxTOP, 16);
+	top->Add(heading(tab, "Used for every circuit"), 0, wxLEFT | wxRIGHT | wxTOP, 16);
 	top->Add(details, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 16);
-	top->Add(heading("Show in the title block"), 0, wxLEFT | wxRIGHT | wxTOP, 16);
-	top->Add(new wxStaticText(this, wxID_ANY, "Anything left blank is not shown."),
+	top->Add(heading(tab, "Show in the title block"), 0, wxLEFT | wxRIGHT | wxTOP, 16);
+	top->Add(new wxStaticText(tab, wxID_ANY, "Anything left blank is not shown."),
 	         0, wxLEFT | wxRIGHT | wxTOP, 16);
 	top->Add(fields, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 16);
-	top->Add(meaning, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 16);
-	top->Add(CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, 16);
-	SetSizerAndFit(top);
+	top->Add(meaning, 0, wxEXPAND | wxALL, 16);
+	tab->SetSizer(top);
+
+	book->AddPage(tab, "Title Block");
+	book->AddPage(makeSavingTab(book), "Saving and Warnings");
+	wxBoxSizer* all = new wxBoxSizer(wxVERTICAL);
+	all->Add(book, 1, wxEXPAND | wxALL, 10);
+	all->Add(CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxLEFT | wxRIGHT | wxBOTTOM | wxEXPAND, 10);
+	SetSizerAndFit(all);
 	CentreOnParent();
 
 	fillList(0);
 	for (size_t i = 0; i < rows.size(); i++)
 		list->Check(i, rows[i].custom.id ? rows[i].custom.shown : settings.isShown(rows[i].id));
+}
+
+wxWindow* TitleBlockDialog::makeSavingTab(wxWindow* book) {
+	wxPanel* tab = new wxPanel(book);
+	wxRadioButton* sameFolder = new wxRadioButton(tab, wxID_ANY, "Always in this folder:",
+	                                              wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
+	askWhere = new wxRadioButton(tab, wxID_ANY, "Ask every time");
+	(originalExporting.askWhere ? askWhere : sameFolder)->SetValue(true);
+	const wxString folder = wxString::FromUTF8(originalExporting.folder);
+	folderCtrl = new wxDirPickerCtrl(tab, wxID_ANY, folder.empty() ? defaultFolder : folder,
+	                                 "Save exported images in", wxDefaultPosition, wxDefaultSize,
+	                                 wxDIRP_USE_TEXTCTRL);
+	auto enable = [this](wxCommandEvent& event) {
+		folderCtrl->Enable(!askWhere->GetValue());
+		event.Skip();
+	};
+	sameFolder->Bind(wxEVT_RADIOBUTTON, enable);
+	askWhere->Bind(wxEVT_RADIOBUTTON, enable);
+	folderCtrl->Enable(!originalExporting.askWhere);
+
+	auto addCheck = [tab](const wxString& label, bool checked) {
+		wxCheckBox* box = new wxCheckBox(tab, wxID_ANY, label);
+		box->SetValue(checked);
+		return box;
+	};
+	warnAuthor = addCheck("There is no author", originalExporting.warnAuthor);
+	warnStatus = addCheck("No status has been chosen", originalExporting.warnStatus);
+	warnNotes = addCheck("It is not working or not tested, and no note says why", originalExporting.warnNotes);
+
+	const int sides = wxLEFT | wxRIGHT | wxTOP;
+	wxBoxSizer* top = new wxBoxSizer(wxVERTICAL);
+	top->Add(heading(tab, "Where to save images"), 0, sides, 16);
+	top->Add(sameFolder, 0, sides, 16);
+	top->Add(folderCtrl, 0, wxEXPAND | sides, 8);
+	top->Add(askWhere, 0, sides, 16);
+	top->Add(new wxStaticText(tab, wxID_ANY, "Names are made for you, and never replace an older image."), 0, sides, 16);
+	top->Add(heading(tab, "Warn me before exporting when"), 0, sides, 16);
+	for (wxCheckBox* box : { warnAuthor, warnStatus, warnNotes }) top->Add(box, 0, sides, 12);
+	top->Add(new wxStaticText(tab, wxID_ANY, "Only for what the title block is set to show. You can always export anyway."),
+	         0, wxALL, 16);
+	tab->SetSizer(top);
+	return tab;
+}
+
+ExportSettings TitleBlockDialog::getExporting() const {
+	ExportSettings settings = originalExporting;
+	settings.askWhere = askWhere->GetValue();
+	// Left as it was, it can go on following the Downloads folder.
+	const wxString folder = folderCtrl->GetPath().Trim(true).Trim(false);
+	settings.folder = folder == defaultFolder ? "" : folder.utf8_string();
+	settings.warnAuthor = warnAuthor->GetValue();
+	settings.warnStatus = warnStatus->GetValue();
+	settings.warnNotes = warnNotes->GetValue();
+	return settings;
 }
 
 wxString TitleBlockDialog::nameOf(const Row& row) const {
@@ -109,7 +174,7 @@ void TitleBlockDialog::onSelect() {
 	wxString text;
 	if (custom) {
 		const CustomTitleField& field = rows[at].custom;
-		text = field.perPage ? "Your own; separate for each tab" : "Your own; the same for every circuit";
+		text = field.perPage ? "Your own; separate for each page" : "Your own; the same for every circuit";
 		if (!field.value.empty()) text += ". Default: " + wxString::FromUTF8(field.value);
 	} else if (at != wxNOT_FOUND) {
 		text = titleFieldInfo(rows[at].id).meaning;
@@ -173,7 +238,7 @@ bool TitleBlockDialog::askCustom(const wxString& title, CustomTitleField& field,
 	valueCtrl->SetHint("Optional");
 	wxRadioButton* same = new wxRadioButton(&dialog, wxID_ANY, "Same for every circuit; changes made when exporting are kept",
 	                                        wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
-	wxRadioButton* separate = new wxRadioButton(&dialog, wxID_ANY, "Separate for each tab; always starts from the default");
+	wxRadioButton* separate = new wxRadioButton(&dialog, wxID_ANY, "Separate for each page; always starts from the default");
 	(field.perPage ? separate : same)->SetValue(true);
 
 	wxFlexGridSizer* grid = new wxFlexGridSizer(2, 8, 12);
