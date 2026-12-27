@@ -348,7 +348,7 @@ void GUICanvas::renderToScene(cl::render::Scene& scene,
 	drawGridInto(scene, style, scale, gMinX, gMinY, gMaxX, gMaxY);
 	// The circuit goes on last, so the title block can never paint over it.
 	if (!plan.block.empty()) {
-		drawTitleBlock(scene, style.titleBlock, plan, toDevice, measuredTextWidth);
+		drawTitleBlock(scene, plan, toDevice);
 		scene.setViewport(t);
 	}
 	drawCircuitInto(scene, style);

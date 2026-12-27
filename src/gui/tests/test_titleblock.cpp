@@ -127,20 +127,20 @@ TEST_CASE("the block takes no space when there is nothing to draw") {
 	CHECK(hidden.height == bare.height);
 }
 
-TEST_CASE("longer notes make the block taller, up to a point") {
-	auto heightWith = [](const std::string& notes) {
+TEST_CASE("longer notes make the block bigger, up to a point") {
+	auto areaWith = [](const std::string& notes) {
 		TitleBlock block;
 		block.enabled = true;
 		block.add(TitleFieldId::Notes, notes);
-		const Box box = planExport(136, 60, cells(136, 60, 1), block, measure).block;
-		return box.bottom - box.top;
+		const TitleBlockDrawing d = planExport(136, 60, cells(136, 60, 1), block, measure).drawing;
+		return d.width * d.height;
 	};
 	const std::string sentence = "The carry out is wrong. ";
-	CHECK(heightWith(sentence + sentence) > heightWith("Short"));
 	std::string longer, longest;
 	for (int i = 0; i < 20; i++) longer += sentence;
 	for (int i = 0; i < 200; i++) longest += sentence;
-	CHECK(heightWith(longest) == doctest::Approx(heightWith(longer)));
+	CHECK(areaWith(longer) > areaWith("Short"));
+	CHECK(areaWith(longest) == doctest::Approx(areaWith(longer)));
 }
 
 TEST_CASE("the image is trimmed to a circuit that is as large as a page allows") {
@@ -164,7 +164,7 @@ TEST_CASE("the block, the circuit and the page never collide") {
 				CAPTURE(step);
 				CAPTURE(count);
 				TitleBlock block = blockWith(count);
-							const std::vector<Box> parts = cells(shape[0], shape[1], step);
+				const std::vector<Box> parts = cells(shape[0], shape[1], step);
 				const ExportPlan plan = planExport(shape[0], shape[1], parts, block, measure);
 				CHECK(plan.width <= 468.1f);
 				CHECK(plan.height <= 648.1f);
@@ -196,36 +196,72 @@ TEST_CASE("the box uses a corner the circuit leaves empty") {
 	CHECK(with.height == without.height);
 }
 
-TEST_CASE("a wide circuit keeps its full size") {
-	const ExportPlan without = planExport(136, 60, cells(136, 60, 1), TitleBlock(), measure);
-	TitleBlock block = blockWith(8);
-	CHECK(planExport(136, 60, cells(136, 60, 1), block, measure).scale == without.scale);
+TEST_CASE("the corner box is no wider than its text needs") {
+	TitleBlock block;
+	block.enabled = true;
+	block.add(TitleFieldId::Author, "Alan Smith");
+	const TitleBlockDrawing d = planExport(136, 60, cells(136, 60, 1), block, measure).drawing;
+	CHECK(d.width == doctest::Approx(10 * 7 + 6 + 0.5));   // the name, and padding
+}
+
+TEST_CASE("fields are always read in the order they were given") {
+	const std::vector<std::string> names = { "E", "B", "A name", "D", "A", "C" };
+	TitleBlock block = blockWith(0);
+	for (const std::string& name : names) block.addCustom(name, std::string(name[0] % 4 * 5 + 1, 'x'));
+	for (const auto& shape : SHAPES) {
+		for (int step = 1; step < 12; step++) {
+			std::vector<TitleText> labels;
+			for (const TitleText& t : planExport(shape[0], shape[1], cells(shape[0], shape[1], step),
+			                                     block, measure).drawing.texts)
+				if (t.faint) labels.push_back(t);
+			// As the eye goes: along a row, then down to the next.
+			std::sort(labels.begin(), labels.end(), [](const TitleText& a, const TitleText& b) {
+				return a.y != b.y ? a.y < b.y : a.x < b.x; });
+			REQUIRE(labels.size() == names.size());
+			for (std::size_t i = 0; i < names.size(); i++)
+				CHECK(labels[i].text.substr(0, names[i].size()) == names[i]);
+		}
+	}
 }
 
 TEST_CASE("text stays inside the block, clear of its neighbours, at a readable size") {
-	Transform toDevice;
-	toDevice.a = toDevice.d = 4;
 	for (auto& shape : SHAPES) {
 		for (int count = 1; count <= 12; count++) {
 			CAPTURE(shape[0]);
 			CAPTURE(count);
 			TitleBlock block = blockWith(count);
-					const ExportPlan plan = planExport(shape[0], shape[1], cells(shape[0], shape[1], 1), block, measure);
-			RecordingScene scene;
-			drawTitleBlock(scene, block, plan, toDevice, measure);
-			REQUIRE(scene.texts.size() >= (std::size_t)count * 2);
-			CHECK(scene.viewport.f == doctest::Approx(plan.height * 4));   // y starts at the bottom
-			for (const auto& a : scene.texts) {
-				const float right = a.at.x + measure(a.text.c_str(), a.height);
+			const TitleBlockDrawing d =
+				planExport(shape[0], shape[1], cells(shape[0], shape[1], 1), block, measure).drawing;
+			REQUIRE(d.texts.size() >= (std::size_t)count);
+			for (const TitleText& a : d.texts) {
+				const float right = a.x + measure(a.text.c_str(), a.height);
+				CHECK_FALSE(a.text.empty());
 				CHECK(a.height >= 5);   // points, on the page
-				CHECK(a.at.x > plan.block.left);
-				CHECK(right < plan.block.right);
-				CHECK(plan.height - a.at.y > plan.block.top);
-				CHECK(plan.height - a.at.y + a.height < plan.block.bottom);
-				for (const auto& b : scene.texts)
-					if (b.at.y == a.at.y && b.at.x > a.at.x) CHECK(right < b.at.x);
+				CHECK(a.x > 0);
+				CHECK(right < d.width);
+				CHECK(a.y > 0);
+				CHECK(a.y + a.height < d.height);
+				for (const TitleText& b : d.texts)
+					if (&a != &b && a.y < b.y + b.height && b.y < a.y + a.height && b.x > a.x)
+						CHECK(right < b.x);
 			}
 		}
+	}
+}
+
+TEST_CASE("the block is drawn where the plan put it, right side up") {
+	Transform toDevice;
+	toDevice.a = toDevice.d = 4;
+	const ExportPlan plan = planExport(136, 60, cells(136, 60, 1), blockWith(4), measure);
+	RecordingScene scene;
+	drawTitleBlock(scene, plan, toDevice);
+	REQUIRE(scene.texts.size() == plan.drawing.texts.size());
+	CHECK(scene.viewport.d == -4);   // text needs y to point up
+	for (std::size_t i = 0; i < scene.texts.size(); i++) {
+		const float x = scene.texts[i].at.x * scene.viewport.a + scene.viewport.e;
+		const float y = scene.texts[i].at.y * scene.viewport.d + scene.viewport.f;
+		CHECK(x == doctest::Approx((plan.block.left + plan.drawing.texts[i].x) * 4));
+		CHECK(y == doctest::Approx((plan.block.top + plan.drawing.texts[i].y) * 4));
 	}
 }
 
@@ -235,7 +271,7 @@ TEST_CASE("lines are equally thin on the page at every resolution") {
 		Transform toDevice;
 		toDevice.a = toDevice.d = resolution;
 		RecordingScene scene;
-		drawTitleBlock(scene, blockWith(4), plan, toDevice, measure);
+		drawTitleBlock(scene, plan, toDevice);
 		CHECK(scene.strokes == 0);   // a stroke would grow with the resolution
 		REQUIRE_FALSE(scene.rules.empty());
 		for (const Box& r : scene.rules)

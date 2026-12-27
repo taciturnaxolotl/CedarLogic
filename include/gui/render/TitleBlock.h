@@ -81,12 +81,31 @@ struct Box {
 	}
 };
 
+// The block's drawing, in points from its own top left corner with y pointing down.
+struct TitleText {
+	float x, y;         // of the top left of the text
+	std::string text;
+	float height;
+	bool faint;         // a label rather than a value
+};
+struct TitleRule {
+	Point from, to;
+	TitleRule(Point from_, Point to_) : from(from_), to(to_) {}
+};
+struct TitleBlockDrawing {
+	float width, height;
+	std::vector<TitleText> texts;
+	std::vector<TitleRule> rules;
+	TitleBlockDrawing() : width(0), height(0) {}
+};
+
 // How an exported image is arranged. Everything is in points, 1/72 of an inch on
 // a Letter page the image is pasted into, with y pointing down from the top left.
 struct ExportPlan {
 	float width, height;       // of the whole image
 	float scale, offX, offY;   // a point p of the circuit lands on p * scale + offset
 	Box block;                 // empty when there is nothing to draw
+	TitleBlockDrawing drawing;
 	ExportPlan() : width(0), height(0), scale(1), offX(0), offY(0) {}
 };
 
@@ -99,8 +118,7 @@ ExportPlan planExport(float circuitW, float circuitH, const std::vector<Box>& pa
 
 // Draw the block where `plan` put it. `toDevice` maps the plan's points to pixels.
 // Changes the scene's viewport; the caller sets its own again afterwards.
-void drawTitleBlock(Scene& scene, const TitleBlock& block, const ExportPlan& plan,
-                    const Transform& toDevice, MeasureText measure);
+void drawTitleBlock(Scene& scene, const ExportPlan& plan, const Transform& toDevice);
 
 }  // namespace render
 }  // namespace cl
