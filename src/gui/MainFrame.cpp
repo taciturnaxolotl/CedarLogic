@@ -1260,19 +1260,46 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	wxDialog exportDialog(this, wxID_ANY, "Export as Image", wxDefaultPosition, wxDefaultSize);
 	wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
 
-	// Preview panel — sized dynamically on first render. It gets taller if there is room.
-	const int previewMaxW = 560, previewMinH = 220, previewMaxH = 340;
+	// Preview panel — sized dynamically on first render, by how much room there is.
+	const int previewMaxW = 560, previewMaxH = 340;
 	std::function<void()> lookCloser;   // once there is something to look at
 	ExportThumbnail* thumbnail = new ExportThumbnail(&exportDialog, [&lookCloser]() { lookCloser(); });
 	mainSizer->Add(thumbnail, 0, wxALL | wxALIGN_CENTER_HORIZONTAL, 15);
+
+	// The one thing to answer every time, so it stands apart and gets the focus: does it
+	// work, and if not, why?
+	using cl::render::TitleFieldId;
+	TitleBlockSettings& blockSettings = appConfig().titleBlock;
+	ExportSettings& exporting = appConfig().exporting;
+	wxStaticBoxSizer* aboutBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "About this circuit");
+	wxWindow* about = aboutBox->GetStaticBox();
+	about->SetFont(about->GetFont().Bold());
+	auto aboutLabel = [&](const wxString& text) {
+		wxStaticText* label = new wxStaticText(about, wxID_ANY, text);
+		label->SetFont(exportDialog.GetFont());
+		return label;
+	};
+	wxStaticText* statusLabel = aboutLabel("Status");
+	wxChoice* statusChoice = new wxChoice(about, wxID_ANY);
+	for (const char* choice : { "Choose...", "Working", "Not working", "Not tested" })   // as in CircuitStatus
+		statusChoice->Append(choice);
+	wxStaticText* notesLabel = aboutLabel("Notes");
+	wxTextCtrl* notesBox = new wxTextCtrl(about, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxTE_MULTILINE);
+	notesBox->SetMinSize(wxSize(-1, exportDialog.GetCharHeight() * 3));
+	for (wxWindow* control : { (wxWindow*)statusChoice, (wxWindow*)notesBox })
+		control->SetFont(exportDialog.GetFont());
+	wxBoxSizer* statusSizer = new wxBoxSizer(wxHORIZONTAL);
+	statusSizer->Add(statusLabel, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+	statusSizer->Add(statusChoice, 0, wxALIGN_CENTER_VERTICAL);
+	aboutBox->Add(statusSizer, 0, wxEXPAND | wxALL, 8);
+	aboutBox->Add(notesLabel, 0, wxLEFT | wxRIGHT, 8);
+	aboutBox->Add(notesBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
 	// Grid option
 	wxCheckBox* gridCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include grid lines");
 	gridCheck->SetValue(exporting.grid);
 
 	// Title block option
-	using cl::render::TitleFieldId;
-	TitleBlockSettings& blockSettings = appConfig().titleBlock;
 	wxCheckBox* titleBlockCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include title block");
 	titleBlockCheck->SetValue(blockSettings.include);
 	wxChoice* layoutChoice = new wxChoice(&exportDialog, wxID_ANY);
@@ -1287,7 +1314,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 
 	// What the title block says about the circuit. Only fields turned on in the
 	// settings are asked for.
-	PageDetails& details = currentCanvas->pageDetails;
+	auto details = [this]() -> PageDetails& { return currentCanvas->pageDetails; };
 	// They scroll when there are more than the screen has room for.
 	wxScrolledWindow* detailsPanel = new wxScrolledWindow(&exportDialog, wxID_ANY, wxDefaultPosition,
 	                                                      wxDefaultSize, wxVSCROLL | wxTAB_TRAVERSAL);
@@ -1298,10 +1325,6 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		return box;
 	};
 	wxTextCtrl* authorBox = textBox("");
-	wxChoice* statusChoice = new wxChoice(detailsPanel, wxID_ANY);
-	for (const char* choice : { "Choose...", "Working", "Not working", "Not tested" })   // as in CircuitStatus
-		statusChoice->Append(choice);
-	statusChoice->SetSelection((int)details.status);
 
 	// Filled in by the app, but open to correction. A correction is for this export
 	// only: kept any longer, an old date or file name could end up on a new image.
@@ -1316,11 +1339,6 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	nowBtn->SetToolTip("Use the current date and time");
 	nowBtn->SetName("Use the current date and time");   // for screen readers
 
-	wxStaticText* notesLabel = new wxStaticText(&exportDialog, wxID_ANY, "");
-	wxTextCtrl* notesBox = new wxTextCtrl(&exportDialog, wxID_ANY, details.notes, wxDefaultPosition,
-	                                      wxDefaultSize, wxTE_MULTILINE);
-	notesBox->SetMinSize(wxSize(-1, exportDialog.GetCharHeight() * 3));
-
 	struct Detail {
 		TitleFieldId id;
 		wxWindow* control;
@@ -1330,7 +1348,6 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	};
 	std::vector<Detail> detailRows = {
 		{ TitleFieldId::Author, authorBox, nullptr, nullptr, 0 },
-		{ TitleFieldId::Status, statusChoice, nullptr, nullptr, 0 },
 	};
 	for (const auto& box : automaticBoxes)
 		detailRows.push_back({ box.first, box.second,
@@ -1340,12 +1357,10 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	wxFlexGridSizer* detailsGrid = new wxFlexGridSizer(4, 6, 10);
 	detailsGrid->AddGrowableCol(1, 1);
 	detailsGrid->AddGrowableCol(3, 1);
-	wxBoxSizer* detailsSizer = new wxBoxSizer(wxVERTICAL);
 	detailsPanel->SetSizer(detailsGrid);
-	detailsSizer->Add(detailsPanel, 0, wxEXPAND);
-	detailsSizer->Add(notesLabel, 0, wxTOP, 8);
-	detailsSizer->Add(notesBox, 0, wxEXPAND | wxTOP, 4);
-	mainSizer->Add(detailsSizer, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 15);
+	mainSizer->Add(detailsPanel, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 15);
+	mainSizer->Add(aboutBox, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 15);
+	about->MoveAfterInTabOrder(detailsPanel);   // the Tab key goes in the order they are seen
 
 	auto findCustom = [&blockSettings](int id) -> CustomTitleField* {
 		for (CustomTitleField& field : blockSettings.custom)
@@ -1365,12 +1380,14 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 				row = detailRows.end() - 1;
 			}
 			row->label->SetLabelText(wxString::FromUTF8(field.name));
-			const auto own = details.custom.find(field.id);
+			const auto own = details().custom.find(field.id);
 			static_cast<wxTextCtrl*>(row->control)->ChangeValue(
-				field.perPage && own != details.custom.end() ? own->second
+				field.perPage && own != details().custom.end() ? own->second
 				                                             : wxString::FromUTF8(field.value));
 		}
 		authorBox->ChangeValue(wxString::FromUTF8(blockSettings.author));
+		statusChoice->SetSelection((int)details().status);
+		notesBox->ChangeValue(details().notes);
 		layoutChoice->SetSelection((int)blockSettings.place);
 		layoutChoice->Enable(blockSettings.include);
 	};
@@ -1410,9 +1427,15 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 			detailsGrid->Add(row.label, 0, wxALIGN_CENTER_VERTICAL);
 			detailsGrid->Add(cell, 1, wxEXPAND);
 		}
+		// The box is there for whatever is left in it.
+		const bool wantStatus = blockSettings.include && blockSettings.isShown(TitleFieldId::Status);
 		const bool wantNotes = blockSettings.include && blockSettings.isShown(TitleFieldId::Notes);
-		notesLabel->SetLabel(details.status == CircuitStatus::NotWorking
-		                     ? "Notes: what doesn't work, and why?" : "Notes (optional)");
+		notesLabel->SetLabel(details().status == CircuitStatus::NotWorking ? "Notes: what doesn't work, and why?"
+		                   : details().status == CircuitStatus::NotTested ? "Notes: why wasn't it tested?"
+		                   : "Notes");
+		mainSizer->Show(aboutBox, wantStatus || wantNotes, true);
+		statusLabel->Show(wantStatus);
+		statusChoice->Show(wantStatus);
 		notesLabel->Show(wantNotes);
 		notesBox->Show(wantNotes);
 	};
@@ -1427,15 +1450,15 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		blockSettings.include = titleBlockCheck->GetValue();
 		blockSettings.place = cl::render::titleBlockPlaces()[layoutChoice->GetSelection()].place;
 		blockSettings.author = authorBox->GetValue().utf8_string();
-		details.status = (CircuitStatus)statusChoice->GetSelection();
-		details.notes = notesBox->GetValue();
+		details().status = (CircuitStatus)statusChoice->GetSelection();
+		details().notes = notesBox->GetValue();
 		for (const Detail& row : detailRows) {
 			CustomTitleField* field = row.customId ? findCustom(row.customId) : nullptr;
 			if (!field) continue;
 			const wxString value = static_cast<wxTextCtrl*>(row.control)->GetValue();
 			if (!field->perPage) field->value = value.utf8_string();
-			else if (value != wxString::FromUTF8(field->value)) details.custom[field->id] = value;
-			else details.custom.erase(field->id);
+			else if (value != wxString::FromUTF8(field->value)) details().custom[field->id] = value;
+			else details().custom.erase(field->id);
 		}
 	};
 	storeDetails();   // the image shows the values in the boxes from the start
@@ -1502,6 +1525,8 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 
 	exportDialog.SetSizer(mainSizer);
 
+	// How far the details can shrink before they are no use.
+	auto fewestDetails = [&]() { return exportDialog.GetCharHeight() * 6; };
 	// Make the dialog as big as what is in it, but no taller than the screen: the
 	// details give up the difference.
 	auto fitToScreen = [&]() {
@@ -1511,7 +1536,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		const int tooTall = exportDialog.ClientToWindowSize(mainSizer->CalcMin()).y - screen.height;
 		if (tooTall > 0) {
 			room.x += wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, &exportDialog);
-			room.y = std::min(room.y, std::max(room.y - tooTall, exportDialog.GetCharHeight() * 6));
+			room.y = std::min(room.y, std::max(room.y - tooTall, fewestDetails()));
 			detailsPanel->SetMinSize(room);
 		}
 		detailsPanel->FitInside();
@@ -1530,7 +1555,10 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		detailsPanel->Show(allDetails.y > 0);
 		const int room = wxDisplay(this).GetClientArea().height -
 			exportDialog.ClientToWindowSize(mainSizer->CalcMin()).y;
-		const int height = std::max(previewMinH, std::min(room, previewMaxH));
+		// Below 220 the details start to scroll instead, and once they cannot shrink any
+		// more, it is the preview's turn again.
+		const int scrolling = allDetails.y - std::min(allDetails.y, fewestDetails());
+		const int height = std::max(120, std::min(std::max(room, std::min(room + scrolling, 220)), previewMaxH));
 
 		const double contentScaleFactor = exportDialog.GetContentScaleFactor();   // 2 on a Retina display
 		wxBitmap picture = getBitmap(gridCheck->GetValue(), bwRadio->GetValue(), 1, lineWeight(),
@@ -1593,6 +1621,16 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	// Generate initial preview and size dialog to fit
 	updatePreview();
 	exportDialog.Centre();
+	// Once it is open: until then the dialog still chooses for itself what gets the focus.
+	bool opened = false;
+	exportDialog.Bind(wxEVT_ACTIVATE, [&](wxActivateEvent& event) {
+		event.Skip();
+		if (opened || !event.GetActive()) return;
+		opened = true;
+		exportDialog.CallAfter([&]() {
+			if (statusChoice->IsShown()) statusChoice->SetFocus();
+		});
+	});
 
 	int result = exportDialog.ShowModal();
 	previewTimer.Stop();

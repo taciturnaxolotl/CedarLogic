@@ -15,6 +15,7 @@ static const double MAX_ZOOM = 8;
 
 ExportThumbnail::ExportThumbnail(wxWindow* parent, std::function<void()> onClick)
 	: wxWindow(parent, wxID_ANY) {
+	SetCanFocus(false);
 	SetBackgroundStyle(wxBG_STYLE_PAINT);
 	SetBackgroundColour(*wxWHITE);   // what the magnifying glass has to stand out against
 	SetCursor(wxCursor(wxCURSOR_MAGNIFIER));
