@@ -5,7 +5,9 @@
 
 #include "Settings.h"
 
+using cl::render::TitleBlockPlaceInfo;
 using cl::render::TitleFieldInfo;
+using cl::render::titleBlockPlaces;
 using cl::render::titleFieldInfos;
 
 static const char* const CUSTOM_GROUP = "TitleBlockCustom";
@@ -20,6 +22,9 @@ void loadTitleBlockSettings(wxConfigBase& conf, TitleBlockSettings& settings) {
 	conf.SetExpandEnvVars(false);
 
 	conf.Read("TitleBlockInclude", &settings.include, true);
+	const wxString place = conf.Read("TitleBlockPlace", "");
+	for (const TitleBlockPlaceInfo& info : titleBlockPlaces())
+		if (place == info.key) settings.place = info.place;
 	settings.author = conf.Read("TitleBlockAuthor", "").utf8_string();
 	for (const TitleFieldInfo& field : titleFieldInfos())
 		conf.Read(wxString("TitleBlockShow") + field.key, &settings.shown[field.id], field.shownByDefault);
@@ -43,6 +48,8 @@ void loadTitleBlockSettings(wxConfigBase& conf, TitleBlockSettings& settings) {
 
 void saveTitleBlockSettings(wxConfigBase& conf, const TitleBlockSettings& settings) {
 	conf.Write("TitleBlockInclude", settings.include);
+	for (const TitleBlockPlaceInfo& info : titleBlockPlaces())
+		if (settings.place == info.place) conf.Write("TitleBlockPlace", info.key);
 	conf.Write("TitleBlockAuthor", wxString::FromUTF8(settings.author));
 	for (const TitleFieldInfo& field : titleFieldInfos())
 		conf.Write(wxString("TitleBlockShow") + field.key, settings.isShown(field.id));

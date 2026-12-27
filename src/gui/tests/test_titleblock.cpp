@@ -38,6 +38,9 @@ struct RecordingScene : Scene {
 	}
 };
 
+const TitleBlockPlace FIXED_PLACES[] = {
+	TitleBlockPlace::TopLeft, TitleBlockPlace::TopRight, TitleBlockPlace::BottomLeft,
+	TitleBlockPlace::BottomRight };
 // Circuits of several shapes: wide, very tall, very flat, square, a single gate.
 const float SHAPES[][2] = { {136, 60}, {30, 300}, {300, 20}, {100, 100}, {6, 4} };
 
@@ -119,18 +122,22 @@ TEST_CASE("notes wrap between words and give up after the last line") {
 TEST_CASE("the block takes no space when there is nothing to draw") {
 	const ExportPlan bare = planExport(136, 60, cells(136, 60, 1), TitleBlock(), measure);
 	CHECK(bare.block.empty());
-	TitleBlock block = blockWith(1);
-	CHECK_FALSE(planExport(136, 60, cells(136, 60, 1), block, measure).block.empty());
-	block.setShown(TitleFieldId::Author, false);
-	const ExportPlan hidden = planExport(136, 60, cells(136, 60, 1), block, measure);
-	CHECK(hidden.block.empty());
-	CHECK(hidden.height == bare.height);
+	for (const TitleBlockPlaceInfo& info : titleBlockPlaces()) {
+		TitleBlock block = blockWith(1);
+		block.place = info.place;
+		CHECK_FALSE(planExport(136, 60, cells(136, 60, 1), block, measure).block.empty());
+		block.setShown(TitleFieldId::Author, false);
+		const ExportPlan hidden = planExport(136, 60, cells(136, 60, 1), block, measure);
+		CHECK(hidden.block.empty());
+		CHECK(hidden.height == bare.height);
+	}
 }
 
 TEST_CASE("longer notes make the block bigger, up to a point") {
-	auto areaWith = [](const std::string& notes) {
+	auto areaWith = [](TitleBlockPlace place, const std::string& notes) {
 		TitleBlock block;
 		block.enabled = true;
+		block.place = place;
 		block.add(TitleFieldId::Notes, notes);
 		const TitleBlockDrawing d = planExport(136, 60, cells(136, 60, 1), block, measure).drawing;
 		return d.width * d.height;
@@ -139,8 +146,10 @@ TEST_CASE("longer notes make the block bigger, up to a point") {
 	std::string longer, longest;
 	for (int i = 0; i < 20; i++) longer += sentence;
 	for (int i = 0; i < 200; i++) longest += sentence;
-	CHECK(areaWith(longer) > areaWith("Short"));
-	CHECK(areaWith(longest) == doctest::Approx(areaWith(longer)));
+	for (TitleBlockPlace place : FIXED_PLACES) {
+		CHECK(areaWith(place, longer) > areaWith(place, "Short"));
+		CHECK(areaWith(place, longest) == doctest::Approx(areaWith(place, longer)));
+	}
 }
 
 TEST_CASE("the image is trimmed to a circuit that is as large as a page allows") {
@@ -157,48 +166,101 @@ TEST_CASE("the image is trimmed to a circuit that is as large as a page allows")
 }
 
 TEST_CASE("the block, the circuit and the page never collide") {
-	for (auto& shape : SHAPES) {
-		for (int step = 1; step <= 5; step++) {
-			for (int count = 1; count <= 12; count += 3) {
-				CAPTURE(shape[0]);
-				CAPTURE(step);
-				CAPTURE(count);
-				TitleBlock block = blockWith(count);
-				const std::vector<Box> parts = cells(shape[0], shape[1], step);
-				const ExportPlan plan = planExport(shape[0], shape[1], parts, block, measure);
-				CHECK(plan.width <= 468.1f);
-				CHECK(plan.height <= 648.1f);
-				CHECK(plan.block.left >= 0);
-				CHECK(plan.block.top >= 0);
-				CHECK(plan.block.right <= plan.width + 0.01f);
-				CHECK(plan.block.bottom <= plan.height + 0.01f);
-				for (const Box& p : parts) {
-					const Box drawn(p.left * plan.scale + plan.offX, p.top * plan.scale + plan.offY,
-					                p.right * plan.scale + plan.offX, p.bottom * plan.scale + plan.offY);
-					CHECK_FALSE(drawn.overlaps(plan.block));
-					CHECK(drawn.left >= 0);
-					CHECK(drawn.top >= 0);
-					CHECK(drawn.right <= plan.width);
-					CHECK(drawn.bottom <= plan.height);
+	for (const TitleBlockPlaceInfo& info : titleBlockPlaces()) {
+		for (auto& shape : SHAPES) {
+			for (int step = 1; step <= 5; step++) {
+				for (int count = 1; count <= 12; count += 3) {
+					CAPTURE(info.name);
+					CAPTURE(shape[0]);
+					CAPTURE(step);
+					CAPTURE(count);
+					TitleBlock block = blockWith(count);
+					block.place = info.place;
+					const std::vector<Box> parts = cells(shape[0], shape[1], step);
+					const ExportPlan plan = planExport(shape[0], shape[1], parts, block, measure);
+					CHECK(plan.width <= 468.1f);
+					CHECK(plan.height <= 648.1f);
+					CHECK(plan.block.left >= 0);
+					CHECK(plan.block.top >= 0);
+					CHECK(plan.block.right <= plan.width + 0.01f);
+					CHECK(plan.block.bottom <= plan.height + 0.01f);
+					for (const Box& p : parts) {
+						const Box drawn(p.left * plan.scale + plan.offX, p.top * plan.scale + plan.offY,
+						                p.right * plan.scale + plan.offX, p.bottom * plan.scale + plan.offY);
+						CHECK_FALSE(drawn.overlaps(plan.block));
+						CHECK(drawn.left >= 0);
+						CHECK(drawn.top >= 0);
+						CHECK(drawn.right <= plan.width);
+						CHECK(drawn.bottom <= plan.height);
+					}
 				}
 			}
 		}
 	}
 }
 
-TEST_CASE("the box uses a corner the circuit leaves empty") {
-	// An upside-down L, with its bottom right open.
-	const std::vector<Box> parts = { Box(0, 0, 100, 20), Box(0, 20, 20, 100) };
-	const ExportPlan without = planExport(100, 100, parts, TitleBlock(), measure);
-	const ExportPlan with = planExport(100, 100, parts, blockWith(4), measure);
-	CHECK(with.scale == without.scale);
-	CHECK(with.width == without.width);
-	CHECK(with.height == without.height);
+TEST_CASE("each place puts the block where it says") {
+	for (TitleBlockPlace place : FIXED_PLACES) {
+		TitleBlock block = blockWith(4);
+		block.place = place;
+		const ExportPlan plan = planExport(100, 100, cells(100, 100, 1), block, measure);
+		const Box& b = plan.block;
+		CAPTURE((int)place);
+		const bool left = place == TitleBlockPlace::TopLeft || place == TitleBlockPlace::BottomLeft;
+		const bool top = place == TitleBlockPlace::TopLeft || place == TitleBlockPlace::TopRight;
+		CHECK((left ? b.left : plan.width - b.right) == doctest::Approx(4));
+		CHECK((top ? b.top : plan.height - b.bottom) == doctest::Approx(4));
+	}
+}
+
+TEST_CASE("automatic finds the corner the circuit leaves empty") {
+	// A square with one corner missing, turned four ways.
+	const Box holes[] = { Box(0, 0, 60, 60), Box(40, 0, 100, 60), Box(0, 40, 60, 100), Box(40, 40, 100, 100) };
+	const ExportPlan without = planExport(100, 100, {}, TitleBlock(), measure);
+	for (int i = 0; i < 4; i++) {
+		std::vector<Box> parts;
+		for (const Box& cell : cells(100, 100, 1))
+			if (!cell.overlaps(holes[i])) parts.push_back(cell);
+		CAPTURE(i);
+		const ExportPlan plan = planExport(100, 100, parts, blockWith(4), measure);
+		CHECK(plan.width == without.width);
+		CHECK(plan.height == without.height);
+		CHECK((plan.block.left < 10) == (i % 2 == 0));
+		CHECK((plan.block.top < 10) == (i < 2));
+	}
+	// All four free: the first in reading order.
+	const std::vector<Box> cross = { Box(45, 0, 55, 100), Box(0, 45, 100, 55) };
+	TitleBlock small;
+	small.enabled = true;
+	small.add(TitleFieldId::Author, "Ada");
+	const ExportPlan plan = planExport(100, 100, cross, small, measure);
+	CHECK(plan.block.left < 10);
+	CHECK(plan.block.top < 10);
+}
+
+TEST_CASE("automatic never leaves the circuit smaller than a fixed place would") {
+	for (auto& shape : SHAPES) {
+		for (int step = 1; step <= 5; step++) {
+			const std::vector<Box> parts = cells(shape[0], shape[1], step);
+			TitleBlock block = blockWith(8);
+			const ExportPlan automatic = planExport(shape[0], shape[1], parts, block, measure);
+			for (TitleBlockPlace place : FIXED_PLACES) {
+				block.place = place;
+				const ExportPlan fixed = planExport(shape[0], shape[1], parts, block, measure);
+				CAPTURE(shape[0]);
+				CAPTURE((int)place);
+				CHECK(automatic.scale >= fixed.scale);
+				if (automatic.scale == fixed.scale)
+					CHECK(automatic.width * automatic.height <= fixed.width * fixed.height * 1.02f);
+			}
+		}
+	}
 }
 
 TEST_CASE("the corner box is no wider than its text needs") {
 	TitleBlock block;
 	block.enabled = true;
+	block.place = TitleBlockPlace::BottomRight;
 	block.add(TitleFieldId::Author, "Alan Smith");
 	const TitleBlockDrawing d = planExport(136, 60, cells(136, 60, 1), block, measure).drawing;
 	CHECK(d.width == doctest::Approx(10 * 7 + 6 + 0.5));   // the name, and padding
@@ -210,40 +272,47 @@ TEST_CASE("fields are always read in the order they were given") {
 	for (const std::string& name : names) block.addCustom(name, std::string(name[0] % 4 * 5 + 1, 'x'));
 	for (const auto& shape : SHAPES) {
 		for (int step = 1; step < 12; step++) {
-			std::vector<TitleText> labels;
-			for (const TitleText& t : planExport(shape[0], shape[1], cells(shape[0], shape[1], step),
-			                                     block, measure).drawing.texts)
-				if (t.faint) labels.push_back(t);
-			// As the eye goes: along a row, then down to the next.
-			std::sort(labels.begin(), labels.end(), [](const TitleText& a, const TitleText& b) {
-				return a.y != b.y ? a.y < b.y : a.x < b.x; });
-			REQUIRE(labels.size() == names.size());
-			for (std::size_t i = 0; i < names.size(); i++)
-				CHECK(labels[i].text.substr(0, names[i].size()) == names[i]);
+			for (TitleBlockPlace place : FIXED_PLACES) {
+				block.place = place;
+				std::vector<TitleText> labels;
+				for (const TitleText& t : planExport(shape[0], shape[1], cells(shape[0], shape[1], step),
+				                                     block, measure).drawing.texts)
+					if (t.faint) labels.push_back(t);
+				// As the eye goes: along a row, then down to the next.
+				std::sort(labels.begin(), labels.end(), [](const TitleText& a, const TitleText& b) {
+					return a.y != b.y ? a.y < b.y : a.x < b.x; });
+				REQUIRE(labels.size() == names.size());
+				for (std::size_t i = 0; i < names.size(); i++)
+					CHECK(labels[i].text.substr(0, names[i].size()) == names[i]);
+			}
 		}
 	}
 }
 
 TEST_CASE("text stays inside the block, clear of its neighbours, at a readable size") {
-	for (auto& shape : SHAPES) {
-		for (int count = 1; count <= 12; count++) {
-			CAPTURE(shape[0]);
-			CAPTURE(count);
-			TitleBlock block = blockWith(count);
-			const TitleBlockDrawing d =
-				planExport(shape[0], shape[1], cells(shape[0], shape[1], 1), block, measure).drawing;
-			REQUIRE(d.texts.size() >= (std::size_t)count);
-			for (const TitleText& a : d.texts) {
-				const float right = a.x + measure(a.text.c_str(), a.height);
-				CHECK_FALSE(a.text.empty());
-				CHECK(a.height >= 5);   // points, on the page
-				CHECK(a.x > 0);
-				CHECK(right < d.width);
-				CHECK(a.y > 0);
-				CHECK(a.y + a.height < d.height);
-				for (const TitleText& b : d.texts)
-					if (&a != &b && a.y < b.y + b.height && b.y < a.y + a.height && b.x > a.x)
-						CHECK(right < b.x);
+	for (TitleBlockPlace place : FIXED_PLACES) {
+		for (auto& shape : SHAPES) {
+			for (int count = 1; count <= 12; count++) {
+				CAPTURE(shape[0]);
+				CAPTURE(count);
+				CAPTURE((int)place);
+				TitleBlock block = blockWith(count);
+				block.place = place;
+				const TitleBlockDrawing d =
+					planExport(shape[0], shape[1], cells(shape[0], shape[1], 1), block, measure).drawing;
+				REQUIRE(d.texts.size() >= (std::size_t)count);
+				for (const TitleText& a : d.texts) {
+					const float right = a.x + measure(a.text.c_str(), a.height);
+					CHECK_FALSE(a.text.empty());
+					CHECK(a.height >= 5);   // points, on the page
+					CHECK(a.x > 0);
+					CHECK(right < d.width);
+					CHECK(a.y > 0);
+					CHECK(a.y + a.height < d.height);
+					for (const TitleText& b : d.texts)
+						if (&a != &b && a.y < b.y + b.height && b.y < a.y + a.height && b.x > a.x)
+							CHECK(right < b.x);
+				}
 			}
 		}
 	}

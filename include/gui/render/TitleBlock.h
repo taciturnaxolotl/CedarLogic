@@ -40,10 +40,23 @@ struct TitleField {
 		: id(id_), label(label_), value(value_), shown(true) {}
 };
 
+// Which corner of the image the block goes in.
+enum class TitleBlockPlace {
+	Auto,   // whichever leaves the circuit largest, then the image smallest
+	TopLeft, TopRight, BottomLeft, BottomRight
+};
+struct TitleBlockPlaceInfo {
+	TitleBlockPlace place;
+	const char* key;    // names it in the config file
+	const char* name;   // in the dialogs
+};
+const std::vector<TitleBlockPlaceInfo>& titleBlockPlaces();   // in the order of the enum
+
 struct TitleBlock {
 	bool enabled;
+	TitleBlockPlace place;
 	std::vector<TitleField> fields;   // drawn in this order
-	TitleBlock() : enabled(false) {}
+	TitleBlock() : enabled(false), place(TitleBlockPlace::Auto) {}
 
 	void add(TitleFieldId id, const std::string& value) {
 		fields.push_back(TitleField(id, titleFieldInfo(id).name, value));

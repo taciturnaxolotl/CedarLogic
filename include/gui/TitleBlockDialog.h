@@ -40,6 +40,7 @@ private:
 	std::vector<Row> rows;
 	int nextCustomId;
 	wxTextCtrl* authorCtrl;
+	wxChoice* placeCtrl;
 	wxCheckListBox* list;
 	wxStaticText* meaning;
 	wxButton* editBtn;

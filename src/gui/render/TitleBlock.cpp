@@ -49,6 +49,17 @@ const TitleFieldInfo& titleFieldInfo(TitleFieldId id) {
 	return titleFieldInfos().front();   // only for Custom, which has no info to give
 }
 
+const std::vector<TitleBlockPlaceInfo>& titleBlockPlaces() {
+	static const std::vector<TitleBlockPlaceInfo> places = {
+		{ TitleBlockPlace::Auto, "auto", "Automatic" },
+		{ TitleBlockPlace::TopLeft, "top-left", "Top left" },
+		{ TitleBlockPlace::TopRight, "top-right", "Top right" },
+		{ TitleBlockPlace::BottomLeft, "bottom-left", "Bottom left" },
+		{ TitleBlockPlace::BottomRight, "bottom-right", "Bottom right" },
+	};
+	return places;
+}
+
 void TitleBlock::setShown(TitleFieldId id, bool shown) {
 	for (TitleField& field : fields)
 		if (field.id == id) field.shown = shown;
@@ -231,6 +242,30 @@ static ExportPlan withBoxBeside(ExportPlan plan, const std::vector<Box>& parts, 
 	return plan;
 }
 
+// Every corner is the bottom right one in a mirror. These turn the circuit over
+// before a plan is made for it, and the plan back afterwards.
+static std::vector<Box> mirrored(const std::vector<Box>& parts, float circuitW, float circuitH,
+                                 bool leftSide, bool topSide) {
+	std::vector<Box> out;
+	for (const Box& p : parts)
+		out.push_back(Box(leftSide ? circuitW - p.right : p.left, topSide ? circuitH - p.bottom : p.top,
+		                  leftSide ? circuitW - p.left : p.right, topSide ? circuitH - p.top : p.bottom));
+	return out;
+}
+static ExportPlan mirroredBack(ExportPlan plan, float circuitW, float circuitH, bool leftSide, bool topSide) {
+	if (leftSide) {
+		plan.offX = plan.width - plan.offX - circuitW * plan.scale;
+		plan.block = Box(plan.width - plan.block.right, plan.block.top,
+		                 plan.width - plan.block.left, plan.block.bottom);
+	}
+	if (topSide) {
+		plan.offY = plan.height - plan.offY - circuitH * plan.scale;
+		plan.block = Box(plan.block.left, plan.height - plan.block.bottom,
+		                 plan.block.right, plan.height - plan.block.top);
+	}
+	return plan;
+}
+
 static bool fitsPage(const ExportPlan& plan) {
 	return plan.width <= PAGE_WIDTH + 0.01f && plan.height <= PAGE_HEIGHT + 0.01f;
 }
@@ -242,6 +277,18 @@ ExportPlan planExport(float circuitW, float circuitH, const std::vector<Box>& pa
 	const std::vector<TitleField> fields = block.visibleFields();
 	if (!block.enabled || fields.empty()) return trimmed(circuitW, circuitH, scale);
 
+	const TitleBlockPlace place = block.place;
+	const bool any = place == TitleBlockPlace::Auto;
+	struct Corner { bool leftSide, topSide; std::vector<Box> parts; };
+	std::vector<Corner> corners;   // in order of preference: across, then down
+	auto addCorner = [&](TitleBlockPlace which, bool leftSide, bool topSide) {
+		if (any || place == which)
+			corners.push_back({ leftSide, topSide, mirrored(parts, circuitW, circuitH, leftSide, topSide) });
+	};
+	addCorner(TitleBlockPlace::TopLeft, true, true);
+	addCorner(TitleBlockPlace::TopRight, false, true);
+	addCorner(TitleBlockPlace::BottomLeft, true, false);
+	addCorner(TitleBlockPlace::BottomRight, false, false);
 	const std::vector<TitleBlockDrawing> shapes = cornerShapes(fields, measure);
 
 	// Start as large as the page allows and shrink a little at a time until some way of
@@ -257,12 +304,14 @@ ExportPlan planExport(float circuitW, float circuitH, const std::vector<Box>& pa
 			best = plan;
 			found = true;
 		};
-		for (const TitleBlockDrawing& shape : shapes) {
-			ExportPlan below = withBoxBelow(bare, parts, shape.width, shape.height);
-			ExportPlan beside = withBoxBeside(bare, parts, shape.width, shape.height);
-			below.drawing = beside.drawing = shape;
-			consider(below);
-			consider(beside);
+		for (const Corner& corner : corners) {
+			for (const TitleBlockDrawing& shape : shapes) {
+				ExportPlan below = withBoxBelow(bare, corner.parts, shape.width, shape.height);
+				ExportPlan beside = withBoxBeside(bare, corner.parts, shape.width, shape.height);
+				below.drawing = beside.drawing = shape;
+				consider(mirroredBack(below, circuitW, circuitH, corner.leftSide, corner.topSide));
+				consider(mirroredBack(beside, circuitW, circuitH, corner.leftSide, corner.topSide));
+			}
 		}
 	}
 	return best;

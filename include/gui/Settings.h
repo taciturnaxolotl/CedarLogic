@@ -47,6 +47,7 @@ struct CustomTitleField {
 // How exported images are signed. The text is UTF-8.
 struct TitleBlockSettings {
 	bool include = true;   // the export dialog's last choice
+	cl::render::TitleBlockPlace place = cl::render::TitleBlockPlace::Auto;
 	std::string author;
 	std::map<cl::render::TitleFieldId, bool> shown;   // only what the user has decided
 	std::vector<CustomTitleField> custom;
