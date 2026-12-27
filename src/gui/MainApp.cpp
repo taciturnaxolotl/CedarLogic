@@ -616,6 +616,7 @@ void MainApp::loadSettings() {
 	conf->Read("RightClickRotate", &appConfig().appSettings.rightClickRotate, true);
 
 	loadTitleBlockSettings(*conf, appConfig().titleBlock);
+	loadExportSettings(*conf, appConfig().exporting);
 
 	placeMainFrame(s);
 }

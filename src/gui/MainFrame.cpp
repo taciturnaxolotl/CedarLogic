@@ -1263,8 +1263,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 
 	// Grid option
 	wxCheckBox* gridCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include grid lines");
-	gridCheck->SetValue(false);
-	mainSizer->Add(gridCheck, 0, wxLEFT | wxRIGHT, 15);
+	gridCheck->SetValue(exporting.grid);
 
 	// Title block option
 	using cl::render::TitleFieldId;
@@ -1444,7 +1443,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	wxStaticBoxSizer* styleBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "Output style");
 	wxRadioButton* colorRadio = new wxRadioButton(&exportDialog, wxID_ANY, "Color", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
 	wxRadioButton* bwRadio = new wxRadioButton(&exportDialog, wxID_ANY, "Black && White");
-	colorRadio->SetValue(true);
+	(exporting.color ? colorRadio : bwRadio)->SetValue(true);
 	styleBox->Add(colorRadio, 0, wxALL, 5);
 	styleBox->Add(bwRadio, 0, wxALL, 5);
 	optionsSizer->Add(styleBox, 1, wxRIGHT | wxEXPAND, 10);
@@ -1457,7 +1456,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	wxRadioButton* screen2x = new wxRadioButton(&exportDialog, wxID_ANY, L"Screen (2\u00d7)", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
 	wxRadioButton* print4x = new wxRadioButton(&exportDialog, wxID_ANY, L"Print (4\u00d7)");
 	wxRadioButton* high6x = new wxRadioButton(&exportDialog, wxID_ANY, L"High Quality (6\u00d7)");
-	print4x->SetValue(true); // Default to Print
+	(exporting.resolution == 2 ? screen2x : exporting.resolution == 6 ? high6x : print4x)->SetValue(true);
 	resBox->Add(screen2x, 0, wxALL, 5);
 	resBox->Add(print4x, 0, wxALL, 5);
 	resBox->Add(high6x, 0, wxALL, 5);
@@ -1466,7 +1465,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	wxStaticBoxSizer* weightBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "Lines");
 	wxRadioButton* normalLines = new wxRadioButton(&exportDialog, wxID_ANY, "Normal", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
 	wxRadioButton* boldLines = new wxRadioButton(&exportDialog, wxID_ANY, "Bold");
-	normalLines->SetValue(true);
+	(exporting.bold ? boldLines : normalLines)->SetValue(true);
 	weightBox->Add(normalLines, 0, wxALL, 5);
 	weightBox->Add(boldLines, 0, wxALL, 5);
 	optionsSizer->Add(weightBox, 1, wxLEFT | wxEXPAND, 10);
@@ -1847,6 +1846,7 @@ void MainFrame::saveSettings() {
 	conf->Write("RightClickRotate", settings.rightClickRotate);
 
 	saveTitleBlockSettings(*conf, appConfig().titleBlock);
+	saveExportSettings(*conf, appConfig().exporting);
 
 	// To disk now. wx would do it while shutting down, but on Windows OnExit() ends
 	// the process before wx gets that far.

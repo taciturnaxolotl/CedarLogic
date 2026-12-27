@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "ExportFiles.h"
 #include "render/TitleBlock.h"
 
 struct ApplicationSettings {
@@ -79,6 +80,7 @@ class Settings {
 public:
 	ApplicationSettings appSettings;
 	TitleBlockSettings titleBlock;
+	ExportSettings exporting;
 	// Milliseconds of simulated time per step (derived from appSettings.timePerStep).
 	unsigned long timeStepMod = 0;
 	// Directory the on-disk resources load from (may differ from cwd). Only the

@@ -85,3 +85,40 @@ void saveTitleBlockSettings(wxConfigBase& conf, const TitleBlockSettings& settin
 		conf.Write(customKey(i, "Shown"), field.shown);
 	}
 }
+
+// The settings that are simply on or off, by their key in the file.
+struct ExportSwitch {
+	const char* key;
+	bool ExportSettings::*value;
+};
+static const ExportSwitch EXPORT_SWITCHES[] = {
+	{ "ExportAskWhere", &ExportSettings::askWhere },
+	{ "ExportGrid", &ExportSettings::grid },
+	{ "ExportColor", &ExportSettings::color },
+	{ "ExportBold", &ExportSettings::bold },
+};
+
+void loadExportSettings(wxConfigBase& conf, ExportSettings& settings) {
+	const bool expanding = conf.IsExpandingEnvVars();
+	conf.SetExpandEnvVars(false);   // a folder's name may have a $ or % in it
+
+	const ExportSettings defaults;
+	for (const ExportSwitch& item : EXPORT_SWITCHES)
+		conf.Read(item.key, &(settings.*item.value), defaults.*item.value);
+	settings.folder = conf.Read("ExportFolder", "").utf8_string();
+	settings.askedFolder = conf.Read("ExportAskedFolder", "").utf8_string();
+	settings.format = conf.Read("ExportFormat", "").utf8_string();
+	if (settings.format != "svg" && settings.format != "bmp") settings.format = defaults.format;
+	conf.Read("ExportResolution", &settings.resolution, defaults.resolution);
+	if (settings.resolution != 2 && settings.resolution != 6) settings.resolution = defaults.resolution;
+
+	conf.SetExpandEnvVars(expanding);
+}
+
+void saveExportSettings(wxConfigBase& conf, const ExportSettings& settings) {
+	for (const ExportSwitch& item : EXPORT_SWITCHES) conf.Write(item.key, settings.*item.value);
+	conf.Write("ExportFolder", wxString::FromUTF8(settings.folder));
+	conf.Write("ExportAskedFolder", wxString::FromUTF8(settings.askedFolder));
+	conf.Write("ExportFormat", wxString::FromUTF8(settings.format));
+	conf.Write("ExportResolution", settings.resolution);
+}
