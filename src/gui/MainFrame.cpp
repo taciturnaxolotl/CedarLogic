@@ -1306,11 +1306,32 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	for (const cl::render::TitleBlockPlaceInfo& info : cl::render::titleBlockPlaces())
 		layoutChoice->Append(info.name);
 	wxButton* blockSettingsBtn = new wxButton(&exportDialog, wxID_ANY, "Settings...");
+	// Only the pages with something on them, and the one being looked at.
+	std::vector<GUICanvas*> pages;
+	for (GUICanvas* page : canvases)
+		if (page == currentCanvas || !page->getGateList()->empty() || !page->getWireList()->empty())
+			pages.push_back(page);
+	auto pageNumber = [this](GUICanvas* page) {
+		return (int)(std::find(canvases.begin(), canvases.end(), page) - canvases.begin()) + 1;
+	};
+	wxStaticText* pageLabel = new wxStaticText(&exportDialog, wxID_ANY, "Page");
+	wxChoice* pageChoice = new wxChoice(&exportDialog, wxID_ANY);
+	for (GUICanvas* page : pages) pageChoice->Append(wxString::Format("%d", pageNumber(page)));
+	pageChoice->SetSelection(std::find(pages.begin(), pages.end(), currentCanvas) - pages.begin());
 	wxBoxSizer* titleBlockSizer = new wxBoxSizer(wxHORIZONTAL);
 	titleBlockSizer->Add(titleBlockCheck, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
 	titleBlockSizer->Add(layoutChoice, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
 	titleBlockSizer->Add(blockSettingsBtn, 0, wxALIGN_CENTER_VERTICAL);
-	mainSizer->Add(titleBlockSizer, 0, wxLEFT | wxRIGHT | wxTOP, 15);
+	titleBlockSizer->AddStretchSpacer();
+	titleBlockSizer->Add(pageLabel, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 10);
+	titleBlockSizer->Add(pageChoice, 0, wxALIGN_CENTER_VERTICAL);
+	pageLabel->Show(pages.size() > 1);
+	pageChoice->Show(pages.size() > 1);
+	titleBlockSizer->AddStretchSpacer();
+	wxBoxSizer* includeSizer = new wxBoxSizer(wxVERTICAL);
+	includeSizer->Add(gridCheck);
+	titleBlockSizer->Add(includeSizer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 10);
+	mainSizer->Add(titleBlockSizer, 0, wxLEFT | wxRIGHT | wxEXPAND, 15);
 
 	// What the title block says about the circuit. Only fields turned on in the
 	// settings are asked for.
@@ -1600,6 +1621,21 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		arrangeDetails();
 		updatePreview();
 	});
+	// Look at another page, whose status and notes are its own.
+	auto showPage = [&](GUICanvas* page) {
+		canvasBook->SetSelection(pageNumber(page) - 1);   // makes it currentCanvas
+		pageChoice->SetSelection(std::find(pages.begin(), pages.end(), page) - pages.begin());
+		automaticBoxes[TitleFieldId::Page]->ChangeValue(automaticTitleValue(TitleFieldId::Page));
+		showSettings();
+		storeDetails();
+		arrangeDetails();
+		showWhere();
+		updatePreview();
+	};
+	pageChoice->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) {
+		showPage(pages[pageChoice->GetSelection()]);
+		pageChoice->SetFocus();
+	});
 
 	// Redraw once typing pauses: a big circuit is too slow to redraw at every key.
 	wxTimer previewTimer;
@@ -1632,8 +1668,10 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		});
 	});
 
-	int result = exportDialog.ShowModal();
+	GUICanvas* const startPage = currentCanvas;
+	const int result = exportDialog.ShowModal();
 	previewTimer.Stop();
+	if (currentCanvas != startPage) canvasBook->SetSelection(pageNumber(startPage) - 1);
 	if (result == wxID_CANCEL) return;
 
 	// Get user choices
