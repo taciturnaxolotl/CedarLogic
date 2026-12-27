@@ -261,6 +261,24 @@ endif()
 
 add_test(NAME titleblock_tests COMMAND test_titleblock)
 
+# What an exported image is called, and what is checked before it is made. Pure string work.
+add_executable(test_exportfiles
+	"${CMAKE_CURRENT_SOURCE_DIR}/test_exportfiles.cpp"
+	"${PROJECT_SOURCE_DIR}/src/gui/ExportFiles.cpp"
+	"${PROJECT_SOURCE_DIR}/src/gui/render/TitleBlock.cpp"
+)
+target_include_directories(test_exportfiles PRIVATE
+	"${PROJECT_SOURCE_DIR}/include/gui"
+)
+target_link_libraries(test_exportfiles PRIVATE doctest::doctest)
+
+if(ENABLE_SANITIZERS AND NOT MSVC)
+	target_compile_options(test_exportfiles PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+	target_link_options(test_exportfiles PRIVATE -fsanitize=address,undefined)
+endif()
+
+add_test(NAME exportfiles_tests COMMAND test_exportfiles)
+
 # Crash-report issue text. Pure string work: no wxWidgets, no platform headers.
 add_executable(test_crashissue
 	"${CMAKE_CURRENT_SOURCE_DIR}/test_crashissue.cpp"
