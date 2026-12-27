@@ -1695,6 +1695,7 @@ wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float
 	style.showGrid = withGrid;
 	// print() turns the title block on; the export dialog decides instead.
 	style.titleBlock = titleBlock;
+	style.showSelection = false;   // selection never belongs in an exported file
 	const GUICanvas::ExportSize size = canvas->exportSize(style, multiplier, lineWeight);
 	const int w = size.width, h = size.height;
 	wxImage circuitImage(w, h);
