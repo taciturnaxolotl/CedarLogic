@@ -31,10 +31,13 @@ void loadTitleBlockSettings(wxConfigBase& conf, TitleBlockSettings& settings) {
 
 	settings.custom.clear();
 	conf.Read("TitleBlockNextCustomId", &settings.nextCustomId, 1);
-	for (size_t i = 0; conf.HasEntry(customKey(i, "Name")); i++) {
+	// Not HasEntry(): in wx 3.2 that leaves the file at the wrong group when the entry
+	// is missing, and every setting saved afterwards ends up in there.
+	wxString name;
+	for (size_t i = 0; conf.Read(customKey(i, "Name"), &name); i++) {
 		CustomTitleField field;
 		conf.Read(customKey(i, "Id"), &field.id, 0);
-		field.name = conf.Read(customKey(i, "Name"), "").utf8_string();
+		field.name = name.utf8_string();
 		field.value = conf.Read(customKey(i, "Value"), "").utf8_string();
 		conf.Read(customKey(i, "PerPage"), &field.perPage, false);
 		conf.Read(customKey(i, "Shown"), &field.shown, true);
