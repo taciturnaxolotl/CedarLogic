@@ -107,9 +107,10 @@ struct TitleRule {
 };
 struct TitleBlockDrawing {
 	float width, height;
+	bool complete;      // no text had to be cut short
 	std::vector<TitleText> texts;
 	std::vector<TitleRule> rules;
-	TitleBlockDrawing() : width(0), height(0) {}
+	TitleBlockDrawing() : width(0), height(0), complete(true) {}
 };
 
 // How an exported image is arranged. Everything is in points, 1/72 of an inch on

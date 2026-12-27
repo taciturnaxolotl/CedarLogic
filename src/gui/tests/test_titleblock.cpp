@@ -266,6 +266,23 @@ TEST_CASE("the corner box is no wider than its text needs") {
 	CHECK(d.width == doctest::Approx(10 * 7 + 6 + 0.5));   // the name, and padding
 }
 
+TEST_CASE("the corner box never cuts a note short to save space") {
+	TitleBlock block = blockWith(0);
+	block.add(TitleFieldId::Author, "Ada");
+	block.add(TitleFieldId::Notes, "The carry is wrong when both of the inputs are high; see tab two");
+	for (const auto& shape : SHAPES) {
+		for (int step = 1; step < 12; step++) {
+			for (TitleBlockPlace place : FIXED_PLACES) {
+				block.place = place;
+				const ExportPlan plan = planExport(shape[0], shape[1], cells(shape[0], shape[1], step),
+				                                   block, measure);
+				for (const TitleText& t : plan.drawing.texts)
+					CHECK(t.text.find("...") == std::string::npos);
+			}
+		}
+	}
+}
+
 TEST_CASE("fields are always read in the order they were given") {
 	const std::vector<std::string> names = { "E", "B", "A name", "D", "A", "C" };
 	TitleBlock block = blockWith(0);

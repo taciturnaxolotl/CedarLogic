@@ -164,6 +164,8 @@ static TitleBlockDrawing drawCorner(const std::vector<TitleField>& fields, float
 			const std::size_t limit = wraps(fields[i].id) ? MAX_LINES : 1;
 			const std::vector<std::string> lines =
 				wrapText(fields[i].value, VALUE_HEIGHT, textW, limit, measure);
+			if (wrapText(fields[i].value, VALUE_HEIGHT, textW, limit + 1, measure).size() > limit)
+				out.complete = false;
 			for (const std::string& line : lines) {
 				out.texts.push_back({ x, y, line, VALUE_HEIGHT, false });
 				y += VALUE_HEIGHT + LINE_GAP;
@@ -194,6 +196,9 @@ static std::vector<TitleBlockDrawing> cornerShapes(const std::vector<TitleField>
 	std::vector<TitleBlockDrawing> shapes;
 	for (float width = MAX_CORNER_WIDTH; width >= narrowest; width -= 6.0f) {
 		const TitleBlockDrawing shape = drawCorner(fields, width, measure);
+		// Saving space is no reason to cut a note short: stop where that starts. If even
+		// the widest box has to, it shows the most.
+		if (!shapes.empty() && !shape.complete) break;
 		// Narrower without being taller replaces the last one.
 		if (!shapes.empty() && shape.height <= shapes.back().height) shapes.back() = shape;
 		else shapes.push_back(shape);
