@@ -175,6 +175,8 @@ public:
     // follows from the circuit and the export's options, never from the window.
     struct ExportSize { int width, height; float strokeScale; };
     ExportSize exportSize(const cl::render::RenderStyle& style, int resolution, float lineWeight);
+    // An SVG has no pixels, so its size only says how big to show it at first.
+    ExportSize svgSize(const cl::render::TitleBlock& block, float lineWeight);
 
     // Render the whole page into the engine-neutral Scene (Workstream G): fits
     // the circuit to a device-sized viewport, draws the grid, then every gate

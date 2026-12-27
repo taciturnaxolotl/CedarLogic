@@ -1285,10 +1285,7 @@ bool MainFrame::saveImage(const wxString& path, const ImageOptions& options,
 	if (format == "svg") {
 		// Vector SVG through the Scene seam (Skia) -- the same renderer the canvas uses,
 		// so the export is faithful.
-		cl::render::RenderStyle style;
-		style.titleBlock = block;
-		const GUICanvas::ExportSize size =
-			currentCanvas->exportSize(style, options.resolution, options.lineWeight);
+		const GUICanvas::ExportSize size = currentCanvas->svgSize(block, options.lineWeight);
 		return renderToSvgSkia(path, size.width, size.height, options.grid, !options.color,
 		                       options.connections, size.strokeScale, block);
 	}
@@ -1530,7 +1527,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	};
 	storeDetails();   // the image shows the values in the boxes from the start
 
-	// Horizontal sizer for output style and resolution side-by-side
+	// The choices about the image itself, side by side
 	mainSizer->AddSpacer(10);
 	wxBoxSizer* optionsSizer = new wxBoxSizer(wxHORIZONTAL);
 
@@ -1542,20 +1539,6 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	styleBox->Add(colorRadio, 0, wxALL, 5);
 	styleBox->Add(bwRadio, 0, wxALL, 5);
 	optionsSizer->Add(styleBox, 1, wxRIGHT | wxEXPAND, 10);
-
-	// Resolution box with better spacing
-	wxStaticBoxSizer* resBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "Resolution");
-	// The multiplication sign goes in as a \u escape in a wide literal. Written
-	// as raw UTF-8 bytes in a narrow literal it gets re-read one byte at a time
-	// under the Windows ANSI code page and reaches the dialog as mojibake.
-	wxRadioButton* screen2x = new wxRadioButton(&exportDialog, wxID_ANY, L"Screen (2\u00d7)", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
-	wxRadioButton* print4x = new wxRadioButton(&exportDialog, wxID_ANY, L"Print (4\u00d7)");
-	wxRadioButton* high6x = new wxRadioButton(&exportDialog, wxID_ANY, L"High Quality (6\u00d7)");
-	(exporting.resolution == 2 ? screen2x : exporting.resolution == 6 ? high6x : print4x)->SetValue(true);
-	resBox->Add(screen2x, 0, wxALL, 5);
-	resBox->Add(print4x, 0, wxALL, 5);
-	resBox->Add(high6x, 0, wxALL, 5);
-	optionsSizer->Add(resBox, 1, wxLEFT | wxRIGHT | wxEXPAND, 10);
 
 	wxStaticBoxSizer* weightBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "Lines");
 	wxRadioButton* normalLines = new wxRadioButton(&exportDialog, wxID_ANY, "Normal", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
@@ -1575,7 +1558,27 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		formatRadios.push_back(radio);
 		if (format == wxString(exporting.format)) radio->SetValue(true);
 	}
-	optionsSizer->Add(formatBox, 1, wxLEFT | wxEXPAND, 10);
+	optionsSizer->Add(formatBox, 1, wxLEFT | wxRIGHT | wxEXPAND, 10);
+
+	// Resolution box with better spacing
+	wxStaticBoxSizer* resBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "Resolution");
+	// The multiplication sign goes in as a \u escape in a wide literal. Written
+	// as raw UTF-8 bytes in a narrow literal it gets re-read one byte at a time
+	// under the Windows ANSI code page and reaches the dialog as mojibake.
+	wxRadioButton* screen2x = new wxRadioButton(&exportDialog, wxID_ANY, L"Screen (2\u00d7)", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
+	wxRadioButton* print4x = new wxRadioButton(&exportDialog, wxID_ANY, L"Print (4\u00d7)");
+	wxRadioButton* high6x = new wxRadioButton(&exportDialog, wxID_ANY, L"High Quality (6\u00d7)");
+	(exporting.resolution == 2 ? screen2x : exporting.resolution == 6 ? high6x : print4x)->SetValue(true);
+	resBox->Add(screen2x, 0, wxALL, 5);
+	resBox->Add(print4x, 0, wxALL, 5);
+	resBox->Add(high6x, 0, wxALL, 5);
+	optionsSizer->Add(resBox, 1, wxLEFT | wxEXPAND | wxRESERVE_SPACE_EVEN_IF_HIDDEN, 10);
+	// An SVG is made of shapes, not pixels, so it has no resolution to choose.
+	auto showResolution = [&]() {
+		optionsSizer->Show(resBox, exporting.format != "svg", true);
+		exportDialog.Layout();
+	};
+	showResolution();
 	auto lineWeight = [boldLines]() { return boldLines->GetValue() ? 2.5f : 1.0f; };
 
 	mainSizer->Add(optionsSizer, 0, wxLEFT | wxRIGHT | wxEXPAND, 15);
@@ -1702,6 +1705,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	// Bind option changes to refresh preview
 	auto onOptionChange = [&](wxCommandEvent&) {
 		readOptions();
+		showResolution();
 		showWhere();
 		updatePreview();
 	};
@@ -2661,7 +2665,7 @@ ExportPicture MainFrame::exportPicture(const wxString& format, const ImageOption
 		cl::render::RenderStyle style = exportStyle(options.grid, !options.color);
 		style.showConnections = options.connections;
 		style.titleBlock = block;
-		const GUICanvas::ExportSize size = canvas->exportSize(style, options.resolution, options.lineWeight);
+		const GUICanvas::ExportSize size = canvas->svgSize(block, options.lineWeight);
 		picture.width = size.width;
 		picture.height = size.height;
 		picture.paint = cl::render::skiaRecord(size.width, size.height, [&](cl::render::Scene& scene) {

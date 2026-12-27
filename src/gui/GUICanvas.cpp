@@ -312,6 +312,12 @@ GUICanvas::ExportSize GUICanvas::exportSize(const cl::render::RenderStyle& style
 	return size;
 }
 
+GUICanvas::ExportSize GUICanvas::svgSize(const cl::render::TitleBlock& block, float lineWeight) {
+	cl::render::RenderStyle style;
+	style.titleBlock = block;
+	return exportSize(style, 4, lineWeight);
+}
+
 // Render the whole page into the engine-neutral Scene, arranged as planExport() says
 // and centered in a deviceW x deviceH image. exportSize() gives the size it fills
 // exactly.
