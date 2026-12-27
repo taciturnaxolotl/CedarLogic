@@ -44,6 +44,8 @@
 #include "wx/button.h"
 #include "wx/bmpbndl.h"
 #include "wx/settings.h"
+#include "wx/display.h"
+#include "wx/scrolwin.h"
 #include "wx/file.h"
 #include "CircuitParse.h"
 #include "migrate.hpp"   // cl::LoadResult, held across the validate/apply split
@@ -1280,13 +1282,17 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	// What the title block says about the circuit. Only fields turned on in the
 	// settings are asked for.
 	PageDetails& details = currentCanvas->pageDetails;
-	auto textBox = [&exportDialog](const wxString& value) {
-		wxTextCtrl* box = new wxTextCtrl(&exportDialog, wxID_ANY, value);
+	// They scroll when there are more than the screen has room for.
+	wxScrolledWindow* detailsPanel = new wxScrolledWindow(&exportDialog, wxID_ANY, wxDefaultPosition,
+	                                                      wxDefaultSize, wxVSCROLL | wxTAB_TRAVERSAL);
+	detailsPanel->SetScrollRate(0, exportDialog.GetCharHeight());
+	auto textBox = [&exportDialog, detailsPanel](const wxString& value) {
+		wxTextCtrl* box = new wxTextCtrl(detailsPanel, wxID_ANY, value);
 		box->SetMinSize(wxSize(exportDialog.GetCharWidth() * 24, -1));
 		return box;
 	};
 	wxTextCtrl* authorBox = textBox("");
-	wxChoice* statusChoice = new wxChoice(&exportDialog, wxID_ANY);
+	wxChoice* statusChoice = new wxChoice(detailsPanel, wxID_ANY);
 	for (const char* choice : { "Choose...", "Working", "Not working", "Not tested" })   // as in CircuitStatus
 		statusChoice->Append(choice);
 	statusChoice->SetSelection((int)details.status);
@@ -1299,7 +1305,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		automaticBoxes[id] = textBox(automaticTitleValue(id));
 	automaticBoxes[TitleFieldId::FileName]->SetHint("Not saved yet");
 	automaticBoxes[TitleFieldId::FileFormat]->SetHint("Not saved yet");
-	wxBitmapButton* nowBtn = new wxBitmapButton(&exportDialog, wxID_ANY,
+	wxBitmapButton* nowBtn = new wxBitmapButton(detailsPanel, wxID_ANY,
 		cl::toolbarIcon(&exportDialog, "clock", 14, "clock", wxSize(16, 16)));
 	nowBtn->SetToolTip("Use the current date and time");
 	nowBtn->SetName("Use the current date and time");   // for screen readers
@@ -1324,12 +1330,13 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		detailRows.push_back({ box.first, box.second,
 		                       box.first == TitleFieldId::Date ? nowBtn : nullptr, nullptr, 0 });
 	for (Detail& row : detailRows)
-		row.label = new wxStaticText(&exportDialog, wxID_ANY, cl::render::titleFieldInfo(row.id).name);
+		row.label = new wxStaticText(detailsPanel, wxID_ANY, cl::render::titleFieldInfo(row.id).name);
 	wxFlexGridSizer* detailsGrid = new wxFlexGridSizer(4, 6, 10);
 	detailsGrid->AddGrowableCol(1, 1);
 	detailsGrid->AddGrowableCol(3, 1);
 	wxBoxSizer* detailsSizer = new wxBoxSizer(wxVERTICAL);
-	detailsSizer->Add(detailsGrid, 0, wxEXPAND);
+	detailsPanel->SetSizer(detailsGrid);
+	detailsSizer->Add(detailsPanel, 0, wxEXPAND);
 	detailsSizer->Add(notesLabel, 0, wxTOP, 8);
 	detailsSizer->Add(notesBox, 0, wxEXPAND | wxTOP, 4);
 	mainSizer->Add(detailsSizer, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 15);
@@ -1348,7 +1355,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 			if (row == detailRows.end()) {
 				wxTextCtrl* box = textBox("");
 				detailRows.push_back({ TitleFieldId::Custom, box, nullptr,
-				                       new wxStaticText(&exportDialog, wxID_ANY, ""), field.id });
+				                       new wxStaticText(detailsPanel, wxID_ANY, ""), field.id });
 				row = detailRows.end() - 1;
 			}
 			row->label->SetLabelText(wxString::FromUTF8(field.name));
@@ -1371,9 +1378,9 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		};
 		std::stable_sort(detailRows.begin(), detailRows.end(),
 			[&position](const Detail& a, const Detail& b) { return position(a) < position(b); });
-		wxWindow* previous = blockSettingsBtn;   // the Tab key follows the same order
+		wxWindow* previous = nullptr;   // the Tab key follows the same order
 		for (const Detail& row : detailRows) {
-			row.control->MoveAfterInTabOrder(previous);
+			if (previous) row.control->MoveAfterInTabOrder(previous);
 			previous = row.control;
 			if (row.button) {
 				row.button->MoveAfterInTabOrder(previous);
@@ -1489,6 +1496,26 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 
 	exportDialog.SetSizer(mainSizer);
 
+	// Make the dialog as big as what is in it, but no taller than the screen: the
+	// details give up the difference.
+	auto fitToScreen = [&]() {
+		const wxRect screen = wxDisplay(this).GetClientArea();
+		wxSize room = detailsGrid->CalcMin();
+		detailsPanel->SetMinSize(room);
+		detailsPanel->Show(room.y > 0);
+		const int tooTall = exportDialog.ClientToWindowSize(mainSizer->CalcMin()).y - screen.height;
+		if (tooTall > 0) {
+			room.x += wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, &exportDialog);
+			room.y = std::min(room.y, std::max(room.y - tooTall, exportDialog.GetCharHeight() * 6));
+			detailsPanel->SetMinSize(room);
+		}
+		detailsPanel->FitInside();
+		exportDialog.Fit();
+		const wxRect at = exportDialog.GetRect();
+		if (at.GetBottom() > screen.GetBottom())   // grown past the edge
+			exportDialog.Move(at.x, std::max(screen.y, screen.GetBottom() - at.height + 1));
+	};
+
 	// Preview update helper — renders at 1x and downscales
 	double contentScaleFactor = exportDialog.GetContentScaleFactor();
 	auto updatePreview = [&]() {
@@ -1516,7 +1543,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 
 		previewBitmap->SetBitmap(retinaThumb);
 		previewBitmap->SetMinSize(wxSize(logicalW, logicalH));
-		exportDialog.GetSizer()->Layout();
+		fitToScreen();
 	};
 
 	// Bind option changes to refresh preview
@@ -1527,7 +1554,6 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		layoutChoice->Enable(blockSettings.include);
 		arrangeDetails();
 		updatePreview();
-		exportDialog.Fit();
 	};
 	titleBlockCheck->Bind(wxEVT_CHECKBOX, onBlockChange);
 	for (wxChoice* choice : { layoutChoice, statusChoice })
@@ -1537,7 +1563,6 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		showSettings();
 		arrangeDetails();
 		updatePreview();
-		exportDialog.Fit();
 	});
 
 	// Redraw once typing pauses: a big circuit is too slow to redraw at every key.
@@ -1559,7 +1584,6 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 
 	// Generate initial preview and size dialog to fit
 	updatePreview();
-	exportDialog.Fit();
 	exportDialog.Centre();
 
 	int result = exportDialog.ShowModal();
