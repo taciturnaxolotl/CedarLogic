@@ -246,7 +246,8 @@ public:
 	//Julian: Added to simplify exporting and copying to clipboard
 	// `lineWeight` thickens every line on top of the resolution multiplier (1 = as on screen).
 	wxBitmap getBitmap(bool withGrid, bool noColor = false, int multiplier = 2, float lineWeight = 1.0f,
-	                   const cl::render::TitleBlock& titleBlock = cl::render::TitleBlock());
+	                   const cl::render::TitleBlock& titleBlock = cl::render::TitleBlock(),
+	                   wxSize within = wxDefaultSize);
 	
 private:
     // helper function - creates a new thread (but doesn't run it)

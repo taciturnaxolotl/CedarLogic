@@ -23,6 +23,7 @@
 #include "GateLibrary.h"
 #include "guiWire.h"
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include "MainFrame.h"
 #include "AutosaveStore.h"
@@ -1253,8 +1254,8 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	wxDialog exportDialog(this, wxID_ANY, "Export as Image", wxDefaultPosition, wxDefaultSize);
 	wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
 
-	// Preview panel — sized dynamically on first render
-	const int previewMaxW = 560, previewMaxH = 220;
+	// Preview panel — sized dynamically on first render. It gets taller if there is room.
+	const int previewMaxW = 560, previewMinH = 220, previewMaxH = 340;
 	wxStaticBitmap* previewBitmap = new wxStaticBitmap(&exportDialog, wxID_ANY, wxNullBitmap,
 		wxDefaultPosition, wxDefaultSize);
 	mainSizer->Add(previewBitmap, 0, wxALL | wxALIGN_CENTER_HORIZONTAL, 15);
@@ -1502,7 +1503,6 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		const wxRect screen = wxDisplay(this).GetClientArea();
 		wxSize room = detailsGrid->CalcMin();
 		detailsPanel->SetMinSize(room);
-		detailsPanel->Show(room.y > 0);
 		const int tooTall = exportDialog.ClientToWindowSize(mainSizer->CalcMin()).y - screen.height;
 		if (tooTall > 0) {
 			room.x += wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, &exportDialog);
@@ -1517,33 +1517,23 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 			exportDialog.Move(at.x, std::max(screen.y, screen.GetBottom() - at.height + 1));
 	};
 
-	// Preview update helper — renders at 1x and downscales
-	double contentScaleFactor = exportDialog.GetContentScaleFactor();
 	auto updatePreview = [&]() {
-		bool showGrid = gridCheck->GetValue();
-		bool noColor = bwRadio->GetValue();
+		// What the rest of the dialog leaves of the screen.
+		previewBitmap->SetMinSize(wxSize(0, 0));
+		const wxSize allDetails = detailsGrid->CalcMin();
+		detailsPanel->SetMinSize(allDetails);
+		detailsPanel->Show(allDetails.y > 0);
+		const int room = wxDisplay(this).GetClientArea().height -
+			exportDialog.ClientToWindowSize(mainSizer->CalcMin()).y;
+		const int height = std::max(previewMinH, std::min(room, previewMaxH));
 
-		wxBitmap bmp = getBitmap(showGrid, noColor, 1, lineWeight(), makeTitleBlock(typed));
-		wxImage img = bmp.ConvertToImage();
-
-		// Compute logical thumbnail size preserving aspect ratio
-		int srcW = img.GetWidth(), srcH = img.GetHeight();
-		double scale = std::min((double)previewMaxW / srcW, (double)previewMaxH / srcH);
-		if (scale > 1.0) scale = 1.0;
-		int logicalW = std::max(1, (int)(srcW * scale));
-		int logicalH = std::max(1, (int)(srcH * scale));
-
-		// Scale to Retina physical pixels for sharp rendering
-		int physW = (int)(logicalW * contentScaleFactor);
-		int physH = (int)(logicalH * contentScaleFactor);
-		img.Rescale(physW, physH, wxIMAGE_QUALITY_HIGH);
-
-		// Create a Retina-aware bitmap at the logical size
-		wxBitmap retinaThumb(img);
-		retinaThumb.SetScaleFactor(contentScaleFactor);
-
-		previewBitmap->SetBitmap(retinaThumb);
-		previewBitmap->SetMinSize(wxSize(logicalW, logicalH));
+		const double contentScaleFactor = exportDialog.GetContentScaleFactor();   // 2 on a Retina display
+		wxBitmap picture = getBitmap(gridCheck->GetValue(), bwRadio->GetValue(), 1, lineWeight(),
+			makeTitleBlock(typed), wxSize(previewMaxW, height) * contentScaleFactor);
+		picture.SetScaleFactor(contentScaleFactor);
+		previewBitmap->SetBitmap(picture);
+		previewBitmap->SetMinSize(wxSize((int)std::ceil(picture.GetWidth() / contentScaleFactor),
+		                             (int)std::ceil(picture.GetHeight() / contentScaleFactor)));
 		fitToScreen();
 	};
 
@@ -1718,7 +1708,7 @@ cl::render::TitleBlock MainFrame::makeTitleBlock(
 }
 
 wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float lineWeight,
-                              const cl::render::TitleBlock& titleBlock) {
+                              const cl::render::TitleBlock& titleBlock, wxSize within) {
 	bool gridlineVisible = appConfig().appSettings.gridlineVisible;
 	appConfig().appSettings.gridlineVisible = withGrid;
 	renderMode().doingBitmapExport = true;
@@ -1735,14 +1725,23 @@ wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float
 	style.titleBlock = titleBlock;
 	style.showSelection = false;   // selection never belongs in an exported file
 	const GUICanvas::ExportSize size = canvas->exportSize(style, multiplier, lineWeight);
-	const int w = size.width, h = size.height;
+	int w = size.width, h = size.height;
+	float strokeScale = size.strokeScale;
+	if (within.x > 0 && within.y > 0) {
+		// Drawn at this size rather than shrunk to it afterwards, which would blur it.
+		const double fit = std::min((double)GetContentScaleFactor(),
+			std::min((double)within.x / w, (double)within.y / h));
+		w = std::max(1, (int)(w * fit));
+		h = std::max(1, (int)(h * fit));
+		strokeScale = std::max(1.0f, strokeScale * (float)fit);
+	}
 	wxImage circuitImage(w, h);
 	{
 		if (!cl::render::skiaRenderToRGB(w, h,
 				[canvas, &style, w, h](cl::render::Scene &scene) {
 					canvas->renderToScene(scene, style, w, h);
 				},
-				circuitImage.GetData(), size.strokeScale)) {
+				circuitImage.GetData(), strokeScale)) {
 			circuitImage.Clear(0xFF);   // white, so a failure exports blank not garbage
 		}
 	}
