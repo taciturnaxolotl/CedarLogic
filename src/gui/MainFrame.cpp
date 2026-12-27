@@ -1980,7 +1980,9 @@ wxString MainFrame::automaticTitleValue(cl::render::TitleFieldId id) const {
 	const bool saved = !openedFilename.empty();
 	switch (id) {
 		case TitleFieldId::FileName:
-			return wxFileName(openedFilename).GetFullName();
+			// The file's name without the ".cdl". Any other dot belongs to the name.
+			return wxFileName(openedFilename).GetExt().Lower() == "cdl" ? wxFileName(openedFilename).GetName()
+			                                                            : wxFileName(openedFilename).GetFullName();
 		case TitleFieldId::Page:
 			for (size_t i = 0; canvases.size() > 1 && i < canvases.size(); i++)
 				if (canvases[i] == currentCanvas)

@@ -34,7 +34,7 @@ const std::vector<TitleFieldInfo>& titleFieldInfos() {
 		{ TitleFieldId::Author, "Author", "Author(s)", "Who made the circuit", true },
 		{ TitleFieldId::Status, "Status", "Status", "Working, not working or not tested", true },
 		{ TitleFieldId::Notes, "Notes", "Notes", "Anything worth knowing, up to three lines", true },
-		{ TitleFieldId::FileName, "FileName", "File Name", "The .cdl file it came from", true },
+		{ TitleFieldId::FileName, "FileName", "Title", "What the circuit is called; its file's name to begin with", true },
 		{ TitleFieldId::Page, "Page", "Page", "Which page it is, when there are several", true },
 		{ TitleFieldId::Date, "Date", "Date", "When it was exported", true },
 		{ TitleFieldId::AppVersion, "AppVersion", "CedarLogic Version", "The version of this program", true },
