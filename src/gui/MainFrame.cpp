@@ -47,6 +47,7 @@
 #include "wx/settings.h"
 #include "wx/display.h"
 #include "wx/scrolwin.h"
+#include "wx/dirdlg.h"
 #include "wx/log.h"
 #include "wx/stdpaths.h"
 #include "wx/utils.h"
@@ -1591,9 +1592,11 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		return button;
 	};
 	wxButton* exportBtn = addButton(wxID_OK, "Export", "Save the image and copy it to the clipboard");
+	wxButton* allBtn = addButton(wxID_ANY, "Export All Pages", "Save an image of every page that has something on it");
 	wxButton* saveAsBtn = addButton(wxID_ANY, "Save As...", "Choose the name and the folder, and copy the image too");
 	wxButton* copyBtn = addButton(wxID_ANY, "Copy Only", "Copy the image to the clipboard without saving it");
 	addButton(wxID_CANCEL, "Cancel", "");
+	allBtn->Show(pages.size() > 1);
 	exportBtn->SetDefault(); // Make it blue (default button)
 	buttonSizer->AddStretchSpacer();
 	mainSizer->Add(buttonSizer, 0, wxLEFT | wxRIGHT | wxBOTTOM | wxEXPAND, 15);
@@ -1882,6 +1885,23 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	saveAsBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { start({ currentCanvas }, saveAs); });
 	copyBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
 		start({ currentCanvas }, [&]() { finish({ currentCanvas }, {}, true); });
+	});
+	allBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		std::vector<GUICanvas*> drawn;   // the current page may be blank
+		for (GUICanvas* page : pages)
+			if (!page->getGateList()->empty() || !page->getWireList()->empty()) drawn.push_back(page);
+		start(drawn, [&]() {
+			wxString folder = exporting.askWhere ? wxString() : readyFolder();
+			if (folder.empty()) {
+				wxDirDialog ask(&exportDialog, "Save the images in", askedFolder());
+				if (ask.ShowModal() != wxID_OK) return;
+				folder = ask.GetPath();
+				exporting.askedFolder = folder.utf8_string();
+			}
+			std::vector<wxString> paths;
+			for (GUICanvas* page : drawn) paths.push_back(unusedPath(folder, page));
+			finish(drawn, paths, false);   // the clipboard only holds one
+		});
 	});
 	auto exportOnEnter = [&](wxWindow* control, bool withCtrl) {
 		control->Bind(wxEVT_KEY_DOWN, [exportBtn, withCtrl](wxKeyEvent& event) {
