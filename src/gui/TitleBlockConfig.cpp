@@ -96,6 +96,9 @@ static const ExportSwitch EXPORT_SWITCHES[] = {
 	{ "ExportGrid", &ExportSettings::grid },
 	{ "ExportColor", &ExportSettings::color },
 	{ "ExportBold", &ExportSettings::bold },
+	{ "ExportWarnAuthor", &ExportSettings::warnAuthor },
+	{ "ExportWarnStatus", &ExportSettings::warnStatus },
+	{ "ExportWarnNotes", &ExportSettings::warnNotes },
 };
 
 void loadExportSettings(wxConfigBase& conf, ExportSettings& settings) {

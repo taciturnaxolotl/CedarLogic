@@ -2,6 +2,10 @@
 
 #include <cctype>
 
+using cl::render::TitleBlock;
+using cl::render::TitleField;
+using cl::render::TitleFieldId;
+
 // Windows allows 259 bytes or so for a whole path, folder included.
 static const std::size_t MAX_TITLE = 80;
 static const std::size_t MAX_AUTHOR = 60;
@@ -53,4 +57,18 @@ std::string unusedName(const std::string& name, const std::function<bool(const s
 	std::string candidate = name;
 	for (int i = 2; taken(candidate); i++) candidate = name + " (" + std::to_string(i) + ")";
 	return candidate;
+}
+
+std::vector<TitleFieldId> missingDetails(const TitleBlock& block, bool explain,
+                                         const ExportSettings& settings) {
+	std::vector<TitleFieldId> missing;
+	if (!block.enabled) return missing;
+	for (const TitleField& field : block.fields) {
+		if (!field.shown || !field.value.empty()) continue;
+		if ((field.id == TitleFieldId::Author && settings.warnAuthor) ||
+		    (field.id == TitleFieldId::Status && settings.warnStatus) ||
+		    (field.id == TitleFieldId::Notes && settings.warnNotes && explain))
+			missing.push_back(field.id);
+	}
+	return missing;
 }

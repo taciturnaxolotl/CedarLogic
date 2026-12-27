@@ -5,6 +5,11 @@
 
 #include "ExportFiles.h"
 
+using cl::render::TitleBlock;
+using cl::render::TitleFieldId;
+
+typedef std::vector<TitleFieldId> Ids;
+
 TEST_CASE("a name has the title, the author and the page, when there are any") {
 	CHECK(exportName("Lab 4.cdl", "Ada Jones", 2) == "Lab 4 - Ada Jones - Page 2");
 	CHECK(exportName("Lab 4.CDL ", "Ada Jones", 0) == "Lab 4 - Ada Jones");
@@ -47,4 +52,28 @@ TEST_CASE("a name that is taken gets a number") {
 	CHECK(next() == "Lab 4 (3)");
 	files.erase("Lab 4 (2)");
 	CHECK(next() == "Lab 4 (2)");
+}
+
+TEST_CASE("only what is turned on, blank and wanted is missing") {
+	TitleBlock block;
+	block.enabled = true;
+	block.add(TitleFieldId::Author, "");
+	block.add(TitleFieldId::Status, "");
+	block.add(TitleFieldId::Notes, "");
+	block.add(TitleFieldId::Date, "");
+	ExportSettings settings;
+	CHECK(missingDetails(block, false, settings) == Ids{ TitleFieldId::Author, TitleFieldId::Status });
+	CHECK(missingDetails(block, true, settings) ==
+	      Ids{ TitleFieldId::Author, TitleFieldId::Status, TitleFieldId::Notes });
+
+	settings.warnStatus = false;
+	CHECK(missingDetails(block, true, settings) == Ids{ TitleFieldId::Author, TitleFieldId::Notes });
+	block.setShown(TitleFieldId::Notes, false);
+	CHECK(missingDetails(block, true, settings) == Ids{ TitleFieldId::Author });
+	block.fields[0].value = "Ada";
+	CHECK(missingDetails(block, true, settings).empty());
+
+	block.fields[0].value = "";
+	block.enabled = false;
+	CHECK(missingDetails(block, true, settings).empty());
 }
