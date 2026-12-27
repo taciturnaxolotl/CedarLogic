@@ -9,7 +9,7 @@
 
 #include "ToolbarIcons.h"
 
-static const int BADGE = 26;           // across the magnifying glass's circle
+static const int GLASS = 24;           // across the magnifying glass
 static const double ZOOM_STEP = 1.25;  // for each notch of the wheel
 static const double MAX_ZOOM = 8;
 
@@ -36,16 +36,11 @@ void ExportThumbnail::onPaint(wxPaintEvent&) {
 	if (!picture.IsOk()) return;
 	dc.DrawBitmap(picture, 0, 0);
 
-	// White whatever the theme, like the picture it is on.
 	const wxSize size = GetClientSize();
-	const int badge = FromDIP(BADGE), gap = FromDIP(4), icon = FromDIP(16);
-	const wxPoint corner(size.x - badge - gap, size.y - badge - gap);
-	dc.SetPen(wxPen(wxColour(150, 150, 150)));
-	dc.SetBrush(*wxWHITE_BRUSH);
-	dc.DrawEllipse(corner, wxSize(badge, badge));
-	const wxBitmap glass = cl::toolbarIcon(this, "plus.magnifyingglass", 14, "zoomin",
-	                                       wxSize(16, 16)).GetBitmapFor(this);
-	dc.DrawBitmap(glass, corner.x + (badge - icon) / 2, corner.y + (badge - icon) / 2, true);
+	const int corner = FromDIP(GLASS + 5);
+	const wxBitmap glass = cl::toolbarIcon(this, "plus.magnifyingglass", 20, "zoomin",
+	                                       wxSize(GLASS, GLASS)).GetBitmapFor(this);
+	dc.DrawBitmap(glass, size.x - corner, size.y - corner, true);
 }
 
 ImageView::ImageView(wxWindow* parent, const wxImage& image, std::function<void()> onZoom)
