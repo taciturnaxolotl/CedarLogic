@@ -249,6 +249,7 @@ public:
 		int resolution;     // times the size on screen
 		float lineWeight;   // thickens every line on top of that (1 = as on screen)
 	};
+	bool saveImage(const wxString& path, const ImageOptions& options, const cl::render::TitleBlock& block);
 
 	//Julian: Added to simplify exporting and copying to clipboard
 	// `within`, if given, is the size to fit it in instead.
