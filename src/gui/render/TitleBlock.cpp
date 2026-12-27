@@ -26,7 +26,7 @@ static const float PAGE_HEIGHT = 648.0f;
 // The most points per grid square, so a lone gate does not fill a page.
 static const float MAX_CIRCUIT_SCALE = 24.0f;
 
-// Notes and custom fields may run to this many lines; the others get one.
+// No field runs to more lines than this.
 static const std::size_t MAX_LINES = 3;
 
 const std::vector<TitleFieldInfo>& titleFieldInfos() {
@@ -121,7 +121,9 @@ std::vector<std::string> wrapText(const std::string& text, float pixelHeight, fl
 	}
 }
 
-static bool wraps(TitleFieldId id) {
+// Whether a field may take more lines to make the box narrower. The rest only do when
+// they are too long for the widest box.
+static bool squeezes(TitleFieldId id) {
 	return id == TitleFieldId::Notes || id == TitleFieldId::Custom;
 }
 
@@ -161,10 +163,9 @@ static TitleBlockDrawing drawCorner(const std::vector<TitleField>& fields, float
 			out.texts.push_back({ x, y, fitText(fields[i].label, LABEL_HEIGHT, textW, measure),
 			                      LABEL_HEIGHT, true });
 			y += LABEL_HEIGHT + LINE_GAP;
-			const std::size_t limit = wraps(fields[i].id) ? MAX_LINES : 1;
 			const std::vector<std::string> lines =
-				wrapText(fields[i].value, VALUE_HEIGHT, textW, limit, measure);
-			if (wrapText(fields[i].value, VALUE_HEIGHT, textW, limit + 1, measure).size() > limit)
+				wrapText(fields[i].value, VALUE_HEIGHT, textW, MAX_LINES, measure);
+			if (wrapText(fields[i].value, VALUE_HEIGHT, textW, MAX_LINES + 1, measure).size() > MAX_LINES)
 				out.complete = false;
 			for (const std::string& line : lines) {
 				out.texts.push_back({ x, y, line, VALUE_HEIGHT, false });
@@ -187,10 +188,9 @@ static TitleBlockDrawing drawCorner(const std::vector<TitleField>& fields, float
 // Every useful shape for the corner box, from wide and flat to narrow and tall.
 static std::vector<TitleBlockDrawing> cornerShapes(const std::vector<TitleField>& fields,
                                                    MeasureText measure) {
-	// Only a field that can wrap may be squeezed; the rest stay on their one line.
 	float narrowest = 0;
 	for (const TitleField& field : fields)
-		if (!wraps(field.id)) narrowest = std::max(narrowest, naturalWidth(field, measure));
+		if (!squeezes(field.id)) narrowest = std::max(narrowest, naturalWidth(field, measure));
 	narrowest = std::min(std::max(narrowest, 60.0f), MAX_CORNER_WIDTH);
 
 	std::vector<TitleBlockDrawing> shapes;

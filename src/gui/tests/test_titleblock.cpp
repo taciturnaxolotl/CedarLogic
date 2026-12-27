@@ -266,6 +266,20 @@ TEST_CASE("the corner box is no wider than its text needs") {
 	CHECK(d.width == doctest::Approx(10 * 7 + 6 + 0.5));   // the name, and padding
 }
 
+TEST_CASE("a long list of authors wraps, but one that fits stays on its line") {
+	auto linesFor = [](const std::string& authors) {
+		TitleBlock block = blockWith(0);
+		block.add(TitleFieldId::Author, authors);
+		std::string all;
+		for (const TitleText& t : planExport(30, 300, cells(30, 300, 1), block, measure).drawing.texts)
+			if (!t.faint) all += t.text + "|";
+		return all;
+	};
+	CHECK(linesFor("Ada Jones, Alan Smith") == "Ada Jones, Alan Smith|");
+	CHECK(linesFor("Ada Jones, Alan Smith, Grace Brown, Linus White") ==
+	      "Ada Jones, Alan Smith, Grace|Brown, Linus White|");
+}
+
 TEST_CASE("the corner box never cuts a note short to save space") {
 	TitleBlock block = blockWith(0);
 	block.add(TitleFieldId::Author, "Ada");
