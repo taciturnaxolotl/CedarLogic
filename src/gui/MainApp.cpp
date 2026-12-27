@@ -10,6 +10,7 @@
 
 #include "MainApp.h"
 #include "MainFrame.h"
+#include "TitleBlockConfig.h"
 #include "wx/cmdline.h"
 #include "../version.h"
 #include <cstdlib>   // std::_Exit for the headless --render one-shot
@@ -614,14 +615,7 @@ void MainApp::loadSettings() {
 	conf->Read("GridlineVisible", &appConfig().appSettings.gridlineVisible, true);
 	conf->Read("RightClickRotate", &appConfig().appSettings.rightClickRotate, true);
 
-	TitleBlockSettings &block = appConfig().titleBlock;
-	conf->Read("TitleBlockInclude", &block.include, true);
-	conf->Read("TitleBlockLayout", &str, "corner");
-	block.layout = str == "banner" ? cl::render::TitleBlockLayout::Banner
-	                               : cl::render::TitleBlockLayout::Corner;
-	block.author = conf->Read("TitleBlockAuthor", "").utf8_string();
-	for (const cl::render::TitleFieldInfo &field : cl::render::titleFieldInfos())
-		conf->Read(wxString("TitleBlockShow") + field.key, &block.shown[field.id], field.shownByDefault);
+	loadTitleBlockSettings(*conf, appConfig().titleBlock);
 
 	placeMainFrame(s);
 }

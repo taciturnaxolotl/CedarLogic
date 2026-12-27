@@ -22,6 +22,7 @@
 #include "ToolbarIcons.h"
 #include "GateLibrary.h"
 #include "guiWire.h"
+#include <algorithm>
 #include <fstream>
 #include "MainFrame.h"
 #include "AutosaveStore.h"
@@ -48,6 +49,7 @@
 #include "migrate.hpp"   // cl::LoadResult, held across the validate/apply split
 #include "OscopeFrame.h"
 #include "SettingsDialog.h"
+#include "TitleBlockConfig.h"
 #include "TitleBlockDialog.h"
 #include "wx/docview.h"
 #include "commands.h"
@@ -1313,14 +1315,15 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		wxWindow* control;
 		wxWindow* button;   // beside the control, if any
 		wxStaticText* label;
+		int customId;       // which custom field, if it is one
 	};
 	std::vector<Detail> detailRows = {
-		{ TitleFieldId::Author, authorBox, nullptr, nullptr },
-		{ TitleFieldId::Status, statusChoice, nullptr, nullptr },
+		{ TitleFieldId::Author, authorBox, nullptr, nullptr, 0 },
+		{ TitleFieldId::Status, statusChoice, nullptr, nullptr, 0 },
 	};
 	for (const auto& box : automaticBoxes)
 		detailRows.push_back({ box.first, box.second,
-		                       box.first == TitleFieldId::Date ? nowBtn : nullptr, nullptr });
+		                       box.first == TitleFieldId::Date ? nowBtn : nullptr, nullptr, 0 });
 	for (Detail& row : detailRows)
 		row.label = new wxStaticText(&exportDialog, wxID_ANY, cl::render::titleFieldInfo(row.id).name);
 	wxFlexGridSizer* detailsGrid = new wxFlexGridSizer(4, 6, 10);
@@ -1332,8 +1335,31 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	detailsSizer->Add(notesBox, 0, wxEXPAND | wxTOP, 4);
 	mainSizer->Add(detailsSizer, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 15);
 
+	auto findCustom = [&blockSettings](int id) -> CustomTitleField* {
+		for (CustomTitleField& field : blockSettings.custom)
+			if (field.id == id) return &field;
+		return nullptr;   // deleted while this dialog was open
+	};
+
 	// Show the settings as they are now, and ask only for what the block will use.
 	auto showSettings = [&]() {
+		for (const CustomTitleField& field : blockSettings.custom) {
+			auto row = std::find_if(detailRows.begin(), detailRows.end(),
+				[&field](const Detail& r) { return r.customId == field.id; });
+			if (row == detailRows.end()) {
+				wxTextCtrl* box = textBox("");
+				box->MoveAfterInTabOrder(detailRows.back().button ? detailRows.back().button
+				                                                  : detailRows.back().control);
+				detailRows.push_back({ TitleFieldId::Custom, box, nullptr,
+				                       new wxStaticText(&exportDialog, wxID_ANY, ""), field.id });
+				row = detailRows.end() - 1;
+			}
+			row->label->SetLabelText(wxString::FromUTF8(field.name));
+			const auto own = details.custom.find(field.id);
+			static_cast<wxTextCtrl*>(row->control)->ChangeValue(
+				field.perPage && own != details.custom.end() ? own->second
+				                                             : wxString::FromUTF8(field.value));
+		}
 		authorBox->ChangeValue(wxString::FromUTF8(blockSettings.author));
 		layoutChoice->SetSelection(blockSettings.layout == TitleBlockLayout::Banner ? 1 : 0);
 		layoutChoice->Enable(blockSettings.include);
@@ -1341,8 +1367,14 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	auto arrangeDetails = [&]() {
 		detailsGrid->Clear(false);
 		for (const Detail& row : detailRows) {
-			const bool wanted = blockSettings.include && blockSettings.isShown(row.id) &&
-				(row.id != TitleFieldId::Page || canvases.size() > 1);
+			bool wanted = blockSettings.include;
+			if (row.customId) {
+				const CustomTitleField* field = findCustom(row.customId);
+				wanted = wanted && field && field->shown;
+			} else {
+				wanted = wanted && blockSettings.isShown(row.id) &&
+					(row.id != TitleFieldId::Page || canvases.size() > 1);
+			}
 			row.label->Show(wanted);
 			row.control->Show(wanted);
 			if (row.button) row.button->Show(wanted);
@@ -1373,6 +1405,14 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		blockSettings.author = authorBox->GetValue().utf8_string();
 		details.status = (CircuitStatus)statusChoice->GetSelection();
 		details.notes = notesBox->GetValue();
+		for (const Detail& row : detailRows) {
+			CustomTitleField* field = row.customId ? findCustom(row.customId) : nullptr;
+			if (!field) continue;
+			const wxString value = static_cast<wxTextCtrl*>(row.control)->GetValue();
+			if (!field->perPage) field->value = value.utf8_string();
+			else if (value != wxString::FromUTF8(field->value)) details.custom[field->id] = value;
+			else details.custom.erase(field->id);
+		}
 	};
 	storeDetails();   // the image shows the values in the boxes from the start
 
@@ -1497,10 +1537,8 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		storeDetails();
 		previewTimer.StartOnce(300);
 	};
-	for (wxTextCtrl* box : { authorBox, notesBox })
-		box->Bind(wxEVT_TEXT, onDetailChange);
-	for (const auto& box : automaticBoxes)
-		box.second->Bind(wxEVT_TEXT, onDetailChange);
+	// Bound to the dialog, which hears every text box, custom ones added later included.
+	exportDialog.Bind(wxEVT_TEXT, onDetailChange);
 	nowBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
 		automaticBoxes[TitleFieldId::Date]->SetValue(automaticTitleValue(TitleFieldId::Date));
 	});
@@ -1631,6 +1669,13 @@ cl::render::TitleBlock MainFrame::makeTitleBlock(
 		block.add(info.id, values[info.id].Trim(true).Trim(false).utf8_string());
 		block.setShown(info.id, settings.isShown(info.id));
 	}
+	for (const CustomTitleField& field : settings.custom) {
+		if (!field.shown) continue;
+		const auto own = details.custom.find(field.id);
+		wxString value = field.perPage && own != details.custom.end() ? own->second
+		                                                              : wxString::FromUTF8(field.value);
+		block.addCustom(field.name, value.Trim(true).Trim(false).utf8_string());
+	}
 	return block;
 }
 
@@ -1752,13 +1797,7 @@ void MainFrame::saveSettings() {
 	conf->Write("GridlineVisible", settings.gridlineVisible);
 	conf->Write("RightClickRotate", settings.rightClickRotate);
 
-	const TitleBlockSettings &block = appConfig().titleBlock;
-	conf->Write("TitleBlockInclude", block.include);
-	conf->Write("TitleBlockLayout",
-	            block.layout == cl::render::TitleBlockLayout::Banner ? "banner" : "corner");
-	conf->Write("TitleBlockAuthor", wxString::FromUTF8(block.author));
-	for (const cl::render::TitleFieldInfo &field : cl::render::titleFieldInfos())
-		conf->Write(wxString("TitleBlockShow") + field.key, block.isShown(field.id));
+	saveTitleBlockSettings(*conf, appConfig().titleBlock);
 
 	// To disk now. wx would do it while shutting down, but on Windows OnExit() ends
 	// the process before wx gets that far.

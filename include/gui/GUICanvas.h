@@ -120,6 +120,7 @@ enum class CircuitStatus { Unset, Working, NotWorking, NotTested };
 struct PageDetails {
 	CircuitStatus status = CircuitStatus::Unset;
 	wxString notes;
+	std::map<int, wxString> custom;   // by CustomTitleField::id; only values unlike the default
 };
 
 // Class GUICanvas, inherits from klsGLCanvas for basic scroll/zoom/viewport functionality

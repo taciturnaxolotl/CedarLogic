@@ -77,6 +77,18 @@ TEST_CASE("blank and hidden fields are left out") {
 	CHECK(block.visibleFields().size() == 2);
 }
 
+TEST_CASE("custom fields keep their own names and stay independent of built-in ones") {
+	TitleBlock block;
+	block.enabled = true;
+	block.add(TitleFieldId::Author, "Ada");
+	block.addCustom("Fork", "Quartz");
+	block.addCustom("Course", "");
+	block.setShown(TitleFieldId::Author, false);
+	REQUIRE(block.visibleFields().size() == 1);
+	CHECK(block.visibleFields()[0].label == "Fork");
+	CHECK(block.visibleFields()[0].value == "Quartz");
+}
+
 TEST_CASE("the block takes no space when there is nothing to draw") {
 	for (TitleBlockLayout layout : LAYOUTS) {
 		TitleBlock block = blockWith(1);

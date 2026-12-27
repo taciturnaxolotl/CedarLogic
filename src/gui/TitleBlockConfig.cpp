@@ -1,0 +1,64 @@
+#include "TitleBlockConfig.h"
+
+#include <algorithm>
+#include <wx/confbase.h>
+
+#include "Settings.h"
+
+using cl::render::TitleBlockLayout;
+using cl::render::TitleFieldInfo;
+using cl::render::titleFieldInfos;
+
+static const char* const CUSTOM_GROUP = "TitleBlockCustom";
+
+static wxString customKey(size_t index, const char* what) {
+	return wxString::Format("%s/%d/%s", CUSTOM_GROUP, (int)index, what);
+}
+
+void loadTitleBlockSettings(wxConfigBase& conf, TitleBlockSettings& settings) {
+	// These hold what the user typed: "$HOME" must come back as "$HOME".
+	const bool expanding = conf.IsExpandingEnvVars();
+	conf.SetExpandEnvVars(false);
+
+	conf.Read("TitleBlockInclude", &settings.include, true);
+	settings.layout = conf.Read("TitleBlockLayout", "corner") == "banner"
+		? TitleBlockLayout::Banner : TitleBlockLayout::Corner;
+	settings.author = conf.Read("TitleBlockAuthor", "").utf8_string();
+	for (const TitleFieldInfo& field : titleFieldInfos())
+		conf.Read(wxString("TitleBlockShow") + field.key, &settings.shown[field.id], field.shownByDefault);
+
+	settings.custom.clear();
+	conf.Read("TitleBlockNextCustomId", &settings.nextCustomId, 1);
+	for (size_t i = 0; conf.HasEntry(customKey(i, "Name")); i++) {
+		CustomTitleField field;
+		conf.Read(customKey(i, "Id"), &field.id, 0);
+		field.name = conf.Read(customKey(i, "Name"), "").utf8_string();
+		field.value = conf.Read(customKey(i, "Value"), "").utf8_string();
+		conf.Read(customKey(i, "PerPage"), &field.perPage, false);
+		conf.Read(customKey(i, "Shown"), &field.shown, true);
+		if (field.id <= 0) field.id = settings.nextCustomId;   // a hand-edited file
+		settings.nextCustomId = std::max(settings.nextCustomId, field.id + 1);
+		settings.custom.push_back(field);
+	}
+
+	conf.SetExpandEnvVars(expanding);
+}
+
+void saveTitleBlockSettings(wxConfigBase& conf, const TitleBlockSettings& settings) {
+	conf.Write("TitleBlockInclude", settings.include);
+	conf.Write("TitleBlockLayout", settings.layout == TitleBlockLayout::Banner ? "banner" : "corner");
+	conf.Write("TitleBlockAuthor", wxString::FromUTF8(settings.author));
+	for (const TitleFieldInfo& field : titleFieldInfos())
+		conf.Write(wxString("TitleBlockShow") + field.key, settings.isShown(field.id));
+
+	conf.DeleteGroup(CUSTOM_GROUP);   // or deleted fields would come back
+	conf.Write("TitleBlockNextCustomId", settings.nextCustomId);
+	for (size_t i = 0; i < settings.custom.size(); i++) {
+		const CustomTitleField& field = settings.custom[i];
+		conf.Write(customKey(i, "Id"), field.id);
+		conf.Write(customKey(i, "Name"), wxString::FromUTF8(field.name));
+		conf.Write(customKey(i, "Value"), wxString::FromUTF8(field.value));
+		conf.Write(customKey(i, "PerPage"), field.perPage);
+		conf.Write(customKey(i, "Shown"), field.shown);
+	}
+}

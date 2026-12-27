@@ -13,6 +13,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 #include "render/TitleBlock.h"
 
@@ -34,12 +35,23 @@ struct ApplicationSettings {
 	bool rightClickRotate;
 };
 
+// A title block field the user made up, such as "Course". The text is UTF-8.
+struct CustomTitleField {
+	int id = 0;             // never reused, so a page's own value cannot reach another field
+	std::string name;
+	std::string value;      // filled in for every circuit
+	bool perPage = false;   // true: each page can hold its own value instead
+	bool shown = true;
+};
+
 // How exported images are signed. The text is UTF-8.
 struct TitleBlockSettings {
 	bool include = true;   // the export dialog's last choice
 	cl::render::TitleBlockLayout layout = cl::render::TitleBlockLayout::Corner;
 	std::string author;
 	std::map<cl::render::TitleFieldId, bool> shown;   // only what the user has decided
+	std::vector<CustomTitleField> custom;
+	int nextCustomId = 1;
 
 	bool isShown(cl::render::TitleFieldId id) const {
 		const auto it = shown.find(id);

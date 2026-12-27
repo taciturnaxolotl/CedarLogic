@@ -32,8 +32,8 @@ static const float MAX_HEIGHT_SHARE = 0.5f;
 static const int CORNER_COLUMNS = 12;
 static const int MAX_BANNER_COLUMNS = 24;
 
-// Notes may run to this many lines; every other field gets one.
-static const std::size_t MAX_NOTES_LINES = 3;
+// Notes and custom fields may run to this many lines; the others get one.
+static const std::size_t MAX_LINES = 3;
 
 const std::vector<TitleFieldInfo>& titleFieldInfos() {
 	static const std::vector<TitleFieldInfo> infos = {
@@ -52,7 +52,7 @@ const std::vector<TitleFieldInfo>& titleFieldInfos() {
 const TitleFieldInfo& titleFieldInfo(TitleFieldId id) {
 	for (const TitleFieldInfo& info : titleFieldInfos())
 		if (info.id == id) return info;
-	return titleFieldInfos().front();   // every id is in the list, so never reached
+	return titleFieldInfos().front();   // only for Custom, which has no info to give
 }
 
 void TitleBlock::setShown(TitleFieldId id, bool shown) {
@@ -127,6 +127,7 @@ static int columnsFor(TitleFieldId id) {
 		case TitleFieldId::Notes:    return 12;
 		case TitleFieldId::Author:   return 8;
 		case TitleFieldId::FileName: return 8;
+		case TitleFieldId::Custom:   return 6;
 		default:                     return 4;
 	}
 }
@@ -181,7 +182,8 @@ static Layout layOut(const TitleBlock& block, int deviceW, int deviceH, MeasureT
 			// Columns nobody asked for are shared out, so no space is left empty.
 			cell.width = out.width * columnsFor(fields[i].id) / used;
 			const float textW = cell.width - 2 * out.padding;
-			const std::size_t maxLines = fields[i].id == TitleFieldId::Notes ? MAX_NOTES_LINES : 1;
+			const bool wraps = fields[i].id == TitleFieldId::Notes || fields[i].id == TitleFieldId::Custom;
+			const std::size_t maxLines = wraps ? MAX_LINES : 1;
 			cell.label = fitText(fields[i].label, LABEL_HEIGHT, textW, measure);
 			cell.lines = wrapText(fields[i].value, VALUE_HEIGHT, textW, maxLines, measure);
 			mostLines = std::max(mostLines, cell.lines.size());

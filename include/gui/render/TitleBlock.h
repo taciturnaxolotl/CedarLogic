@@ -15,9 +15,12 @@ namespace cl {
 namespace render {
 
 // Names a field in code, so it can be found and hidden without comparing labels.
-enum class TitleFieldId { Author, Status, Notes, FileName, Page, Date, AppVersion, FileFormat };
+enum class TitleFieldId {
+	Author, Status, Notes, FileName, Page, Date, AppVersion, FileFormat,
+	Custom   // any the user made up; it has no TitleFieldInfo
+};
 
-// Everything the app says about a kind of field, in the order the block shows them.
+// Everything the app says about a built-in field, in the order the block shows them.
 struct TitleFieldInfo {
 	TitleFieldId id;
 	const char* key;       // names it in the config file; changing one forgets the user's choice
@@ -51,6 +54,9 @@ struct TitleBlock {
 
 	void add(TitleFieldId id, const std::string& value) {
 		fields.push_back(TitleField(id, titleFieldInfo(id).name, value));
+	}
+	void addCustom(const std::string& label, const std::string& value) {
+		fields.push_back(TitleField(TitleFieldId::Custom, label, value));
 	}
 	void setShown(TitleFieldId id, bool shown);
 
