@@ -1290,7 +1290,7 @@ bool MainFrame::saveImage(const wxString& path, const ImageOptions& options,
 		const GUICanvas::ExportSize size =
 			currentCanvas->exportSize(style, options.resolution, options.lineWeight);
 		return renderToSvgSkia(path, size.width, size.height, options.grid, !options.color,
-		                       size.strokeScale, block);
+		                       options.connections, size.strokeScale, block);
 	}
 	const wxBitmap bitmap = getBitmap(options, block);
 	wxLogNull quiet;   // the caller says what went wrong
@@ -1340,6 +1340,9 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	// Grid option
 	wxCheckBox* gridCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include grid lines");
 	gridCheck->SetValue(exporting.grid);
+	wxCheckBox* connectionsCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include connection points");
+	connectionsCheck->SetValue(exporting.connections);
+	connectionsCheck->SetToolTip("The dots at the ends of wires. Where wires join, there is always a dot.");
 
 	// Title block option
 	wxCheckBox* titleBlockCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include title block");
@@ -1372,6 +1375,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	titleBlockSizer->AddStretchSpacer();
 	wxBoxSizer* includeSizer = new wxBoxSizer(wxVERTICAL);
 	includeSizer->Add(gridCheck);
+	includeSizer->Add(connectionsCheck, 0, wxTOP, 6);
 	titleBlockSizer->Add(includeSizer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 10);
 	mainSizer->Add(titleBlockSizer, 0, wxLEFT | wxRIGHT | wxEXPAND, 15);
 
@@ -1630,10 +1634,11 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		for (size_t i = 0; i < formats.size(); i++)
 			if (formatRadios[i]->GetValue()) exporting.format = formats[i].ToStdString();
 		exporting.grid = gridCheck->GetValue();
+		exporting.connections = connectionsCheck->GetValue();
 		exporting.color = colorRadio->GetValue();
 		exporting.bold = boldLines->GetValue();
 		exporting.resolution = resolution();
-		return ImageOptions{ exporting.grid, exporting.color, exporting.resolution, lineWeight() };
+		return ImageOptions{ exporting.grid, exporting.connections, exporting.color, exporting.resolution, lineWeight() };
 	};
 
 	auto updatePreview = [&]() {
@@ -1700,6 +1705,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		updatePreview();
 	};
 	gridCheck->Bind(wxEVT_CHECKBOX, onOptionChange);
+	connectionsCheck->Bind(wxEVT_CHECKBOX, onOptionChange);
 	auto onBlockChange = [&](wxCommandEvent&) {
 		storeDetails();
 		layoutChoice->Enable(blockSettings.include);
@@ -2044,6 +2050,7 @@ wxBitmap MainFrame::getBitmap(const ImageOptions& options, const cl::render::Tit
 	cl::render::RenderStyle style = options.color ? cl::render::RenderStyle::screen()
 	                                              : cl::render::RenderStyle::print();
 	style.showGrid = options.grid;
+	style.showConnections = options.connections;
 	// print() turns the title block on; the export dialog decides instead.
 	style.titleBlock = titleBlock;
 	style.showSelection = false;   // selection never belongs in an exported file
@@ -2386,6 +2393,7 @@ bool MainFrame::renderToPngSkia(const wxString &path, int width, int height) {
 	// Draw through the engine-neutral Scene into a Skia raster surface. The
 	// callback keeps Skia headers out of this TU (see SkiaProbe.h).
 	cl::render::RenderStyle style = cl::render::RenderStyle::screen();
+	style.showConnections = appConfig().appSettings.wireConnVisible;
 	return cl::render::skiaRenderToPng(
 		path.ToStdString().c_str(), width, height,
 		[canvas, &style, width, height](cl::render::Scene &scene) {
@@ -2613,18 +2621,20 @@ static cl::render::RenderStyle exportStyle(bool showGrid, bool noColor) {
 	style.colorOutput = !noColor;
 	style.showLiveState = !noColor;
 	style.showGrid = showGrid;
+	style.showConnections = appConfig().appSettings.wireConnVisible;
 	style.showSelection = false;
 	return style;
 }
 #endif
 
 bool MainFrame::renderToSvgSkia(const wxString &path, int width, int height,
-                                bool showGrid, bool noColor, float strokeScale,
+                                bool showGrid, bool noColor, bool showConnections, float strokeScale,
                                 const cl::render::TitleBlock& titleBlock) {
 #ifdef WITH_SKIA
 	if (currentCanvas == NULL) return false;
 	GUICanvas *canvas = currentCanvas;
 	cl::render::RenderStyle style = exportStyle(showGrid, noColor);
+	style.showConnections = showConnections;
 	style.titleBlock = titleBlock;
 	return cl::render::skiaRenderToSvg(
 		path.ToStdString().c_str(), width, height,
@@ -2633,6 +2643,7 @@ bool MainFrame::renderToSvgSkia(const wxString &path, int width, int height,
 		}, strokeScale);
 #else
 	(void)path; (void)width; (void)height; (void)showGrid; (void)noColor; (void)strokeScale;
+	(void)showConnections;
 	(void)titleBlock;
 	return false;
 #endif

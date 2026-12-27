@@ -94,6 +94,7 @@ struct ExportSwitch {
 static const ExportSwitch EXPORT_SWITCHES[] = {
 	{ "ExportAskWhere", &ExportSettings::askWhere },
 	{ "ExportGrid", &ExportSettings::grid },
+	{ "ExportConnections", &ExportSettings::connections },
 	{ "ExportColor", &ExportSettings::color },
 	{ "ExportBold", &ExportSettings::bold },
 	{ "ExportWarnAuthor", &ExportSettings::warnAuthor },

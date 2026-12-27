@@ -188,7 +188,7 @@ public:
 	// built without WITH_SKIA.
 	bool renderToPngSkia(const wxString &path, int width, int height);
 	bool renderToSvgSkia(const wxString &path, int width, int height,
-	                     bool showGrid, bool noColor, float strokeScale = 1.0f,
+	                     bool showGrid, bool noColor, bool showConnections, float strokeScale = 1.0f,
 	                     const cl::render::TitleBlock& titleBlock = cl::render::TitleBlock());
 	bool renderToPdfSkia(const wxString &path, int width, int height,
 	                     bool showGrid, bool noColor);
@@ -245,7 +245,7 @@ public:
 
 	// How to draw an exported image.
 	struct ImageOptions {
-		bool grid, color;
+		bool grid, connections, color;
 		int resolution;     // times the size on screen
 		float lineWeight;   // thickens every line on top of that (1 = as on screen)
 	};

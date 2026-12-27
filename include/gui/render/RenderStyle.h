@@ -37,13 +37,14 @@ enum class GateKind { Generic, Input, Output, Junction, Label };
 
 struct RenderStyle {
 	bool showGrid;        // print: false
+	bool showConnections; // the dots at the ends of wires; where wires join there is always one
 	bool showSelection;   // print: false (no hover/selection overlays)
 	bool showLiveState;   // print: false (no signal colors on paper)
 	bool colorOutput;     // print: false (black on white)
 	TitleBlock titleBlock;
 
 	RenderStyle()
-		: showGrid(true), showSelection(true),
+		: showGrid(true), showConnections(true), showSelection(true),
 		  showLiveState(true), colorOutput(true) {}
 
 	// Paint for a wire of the given state. On screen, color by state and widen

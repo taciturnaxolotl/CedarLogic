@@ -150,6 +150,7 @@ bool klsMiniMap::generateImageSkia() {
 
 	klsMiniMap* self = this;
 	RenderStyle style = RenderStyle::print();   // black outlines, no grid, no live state
+	style.showConnections = appConfig().appSettings.wireConnVisible;
 	// Hairline strokes: the whole circuit is shrunk to a thumbnail, so full-weight
 	// lines would collapse dense clusters into a black blob.
 	const float strokeScale = 0.5f;

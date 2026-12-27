@@ -16,6 +16,7 @@ struct ExportSettings {
 	std::string askedFolder;   // the last one chosen when asked
 	std::string format = "png";   // or "svg" or "bmp"
 	bool grid = false;
+	bool connections = true;   // the dots at the ends of wires
 	bool color = true;
 	bool bold = false;
 	int resolution = 4;        // or 2 or 6

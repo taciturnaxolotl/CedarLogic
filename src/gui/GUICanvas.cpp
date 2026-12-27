@@ -485,6 +485,7 @@ bool GUICanvas::renderSkiaLive() {
 
 	GUICanvas* self = this;
 	RenderStyle style = RenderStyle::screen();
+	style.showConnections = appConfig().appSettings.wireConnVisible;
 	// View > Display Gridlines. The screen style defaults the grid on and the
 	// export paths set showGrid themselves, so without this the live canvas was
 	// the one renderer that never consulted the setting.

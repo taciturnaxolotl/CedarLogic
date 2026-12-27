@@ -299,7 +299,7 @@ void guiWire::drawToScene(cl::render::Scene& scene,
 	for (size_t i = 0; i < renderInfo.intersectPoints.size(); i++)
 		scene.fillCircle(Point(renderInfo.intersectPoints[i].x,
 		                       renderInfo.intersectPoints[i].y), r, s.color);
-	if (appConfig().appSettings.wireConnVisible)
+	if (style.showConnections)
 		for (size_t i = 0; i < renderInfo.vertexPoints.size(); i++)
 			scene.fillCircle(Point(renderInfo.vertexPoints[i].x,
 			                       renderInfo.vertexPoints[i].y), r, s.color);
