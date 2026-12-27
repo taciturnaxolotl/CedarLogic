@@ -1263,18 +1263,13 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	mainSizer->Add(gridCheck, 0, wxLEFT | wxRIGHT, 15);
 
 	// Title block option
-	using cl::render::TitleBlockLayout;
 	using cl::render::TitleFieldId;
 	TitleBlockSettings& blockSettings = appConfig().titleBlock;
 	wxCheckBox* titleBlockCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include title block");
 	titleBlockCheck->SetValue(blockSettings.include);
-	wxChoice* layoutChoice = new wxChoice(&exportDialog, wxID_ANY);
-	layoutChoice->Append("Corner box");
-	layoutChoice->Append("Banner");
 	wxButton* blockSettingsBtn = new wxButton(&exportDialog, wxID_ANY, "Settings...");
 	wxBoxSizer* titleBlockSizer = new wxBoxSizer(wxHORIZONTAL);
 	titleBlockSizer->Add(titleBlockCheck, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
-	titleBlockSizer->Add(layoutChoice, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
 	titleBlockSizer->Add(blockSettingsBtn, 0, wxALIGN_CENTER_VERTICAL);
 	mainSizer->Add(titleBlockSizer, 0, wxLEFT | wxRIGHT | wxTOP, 15);
 
@@ -1361,8 +1356,6 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 				                                             : wxString::FromUTF8(field.value));
 		}
 		authorBox->ChangeValue(wxString::FromUTF8(blockSettings.author));
-		layoutChoice->SetSelection(blockSettings.layout == TitleBlockLayout::Banner ? 1 : 0);
-		layoutChoice->Enable(blockSettings.include);
 	};
 	auto arrangeDetails = [&]() {
 		detailsGrid->Clear(false);
@@ -1400,8 +1393,6 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	auto storeDetails = [&]() {
 		for (const auto& box : automaticBoxes) typed[box.first] = box.second->GetValue();
 		blockSettings.include = titleBlockCheck->GetValue();
-		blockSettings.layout = layoutChoice->GetSelection() == 1 ? TitleBlockLayout::Banner
-		                                                         : TitleBlockLayout::Corner;
 		blockSettings.author = authorBox->GetValue().utf8_string();
 		details.status = (CircuitStatus)statusChoice->GetSelection();
 		details.notes = notesBox->GetValue();
@@ -1513,14 +1504,12 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	gridCheck->Bind(wxEVT_CHECKBOX, onOptionChange);
 	auto onBlockChange = [&](wxCommandEvent&) {
 		storeDetails();
-		layoutChoice->Enable(blockSettings.include);
 		arrangeDetails();
 		updatePreview();
 		exportDialog.Fit();
 	};
 	titleBlockCheck->Bind(wxEVT_CHECKBOX, onBlockChange);
-	for (wxChoice* choice : { layoutChoice, statusChoice })
-		choice->Bind(wxEVT_CHOICE, onBlockChange);
+	statusChoice->Bind(wxEVT_CHOICE, onBlockChange);
 	blockSettingsBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
 		if (!editTitleBlockSettings(&exportDialog)) return;
 		showSettings();
@@ -1661,7 +1650,6 @@ cl::render::TitleBlock MainFrame::makeTitleBlock(
 
 	cl::render::TitleBlock block;
 	block.enabled = settings.include;
-	block.layout = settings.layout;
 	for (const cl::render::TitleFieldInfo& info : cl::render::titleFieldInfos()) {
 		const auto replacement = typed.find(info.id);
 		if (replacement != typed.end()) values[info.id] = replacement->second;

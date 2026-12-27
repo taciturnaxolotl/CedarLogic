@@ -5,7 +5,6 @@
 
 #include "Settings.h"
 
-using cl::render::TitleBlockLayout;
 using cl::render::TitleFieldInfo;
 using cl::render::titleFieldInfos;
 
@@ -21,8 +20,6 @@ void loadTitleBlockSettings(wxConfigBase& conf, TitleBlockSettings& settings) {
 	conf.SetExpandEnvVars(false);
 
 	conf.Read("TitleBlockInclude", &settings.include, true);
-	settings.layout = conf.Read("TitleBlockLayout", "corner") == "banner"
-		? TitleBlockLayout::Banner : TitleBlockLayout::Corner;
 	settings.author = conf.Read("TitleBlockAuthor", "").utf8_string();
 	for (const TitleFieldInfo& field : titleFieldInfos())
 		conf.Read(wxString("TitleBlockShow") + field.key, &settings.shown[field.id], field.shownByDefault);
@@ -46,7 +43,6 @@ void loadTitleBlockSettings(wxConfigBase& conf, TitleBlockSettings& settings) {
 
 void saveTitleBlockSettings(wxConfigBase& conf, const TitleBlockSettings& settings) {
 	conf.Write("TitleBlockInclude", settings.include);
-	conf.Write("TitleBlockLayout", settings.layout == TitleBlockLayout::Banner ? "banner" : "corner");
 	conf.Write("TitleBlockAuthor", wxString::FromUTF8(settings.author));
 	for (const TitleFieldInfo& field : titleFieldInfos())
 		conf.Write(wxString("TitleBlockShow") + field.key, settings.isShown(field.id));

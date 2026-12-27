@@ -40,17 +40,10 @@ struct TitleField {
 		: id(id_), label(label_), value(value_), shown(true) {}
 };
 
-// How the block looks. Both show the same fields by the same rules.
-enum class TitleBlockLayout {
-	Corner,   // a compact ruled box in the bottom right corner
-	Banner    // a plain strip along the bottom
-};
-
 struct TitleBlock {
 	bool enabled;
-	TitleBlockLayout layout;
 	std::vector<TitleField> fields;   // drawn in this order
-	TitleBlock() : enabled(false), layout(TitleBlockLayout::Corner) {}
+	TitleBlock() : enabled(false) {}
 
 	void add(TitleFieldId id, const std::string& value) {
 		fields.push_back(TitleField(id, titleFieldInfo(id).name, value));

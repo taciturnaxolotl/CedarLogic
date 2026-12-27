@@ -12,7 +12,6 @@ static const float VALUE_HEIGHT = 7.0f;
 static const float LINE_GAP = 2.0f;
 static const float CORNER_WIDTH = 205.0f;
 static const float CORNER_PADDING = 3.0f;    // around the text in each box
-static const float BANNER_PADDING = 4.5f;
 static const float EDGE_GAP = 4.0f;          // between the corner box and the image's edge
 static const float CLEARANCE = 5.0f;         // between the block and the circuit
 static const float MARGIN = 6.0f;            // between the circuit and the image's edge
@@ -25,10 +24,8 @@ static const float PAGE_HEIGHT = 648.0f;
 // The most points per grid square, so a lone gate does not fill a page.
 static const float MAX_CIRCUIT_SCALE = 24.0f;
 
-// Fields are laid out in columns; see columnsFor(). The corner box is this many
-// across. The banner is wider, so it gets more of about the same size.
+// Fields are laid out in columns; see columnsFor(). The box is this many across.
 static const int CORNER_COLUMNS = 12;
-static const int MAX_BANNER_COLUMNS = 24;
 
 // Notes and custom fields may run to this many lines; the others get one.
 static const std::size_t MAX_LINES = 3;
@@ -138,30 +135,21 @@ struct Row {
 struct Layout {
 	std::vector<Row> rows;
 	float width, height;
-	float padding;   // around the text in each cell
-	Layout() : width(0), height(0), padding(0) {}
+	Layout() : width(0), height(0) {}
 };
 
-// `bannerWidth` is how wide a banner has to be; the corner box has its own width.
-static Layout layOut(const TitleBlock& block, float bannerWidth, MeasureText measure) {
+static Layout layOut(const TitleBlock& block, MeasureText measure) {
 	Layout out;
 	const std::vector<TitleField> fields = block.visibleFields();
 	if (!block.enabled || fields.empty()) return out;
 
-	const bool corner = block.layout == TitleBlockLayout::Corner;
-	out.padding = corner ? CORNER_PADDING : BANNER_PADDING;
-	out.width = corner ? CORNER_WIDTH : bannerWidth;
-	int columns = CORNER_COLUMNS;
-	if (!corner) {
-		const int fit = (int)(out.width * CORNER_COLUMNS / CORNER_WIDTH);
-		columns = std::min(std::max(fit, CORNER_COLUMNS), MAX_BANNER_COLUMNS);
-	}
+	out.width = CORNER_WIDTH;
 
 	// Fill rows from the left, starting a new one when a field no longer fits.
 	for (std::size_t i = 0; i < fields.size(); ) {
 		std::size_t end = i;
 		int used = 0;
-		while (end < fields.size() && used + columnsFor(fields[end].id) <= columns)
+		while (end < fields.size() && used + columnsFor(fields[end].id) <= CORNER_COLUMNS)
 			used += columnsFor(fields[end++].id);
 
 		Row row;
@@ -173,7 +161,7 @@ static Layout layOut(const TitleBlock& block, float bannerWidth, MeasureText mea
 			cell.left = left;
 			// Columns nobody asked for are shared out, so no space is left empty.
 			cell.width = out.width * columnsFor(fields[i].id) / used;
-			const float textW = cell.width - 2 * out.padding;
+			const float textW = cell.width - 2 * CORNER_PADDING;
 			const bool wraps = fields[i].id == TitleFieldId::Notes || fields[i].id == TitleFieldId::Custom;
 			const std::size_t maxLines = wraps ? MAX_LINES : 1;
 			cell.label = fitText(fields[i].label, LABEL_HEIGHT, textW, measure);
@@ -182,7 +170,7 @@ static Layout layOut(const TitleBlock& block, float bannerWidth, MeasureText mea
 			left += cell.width;
 			row.cells.push_back(cell);
 		}
-		row.height = 2 * out.padding + LABEL_HEIGHT + mostLines * (LINE_GAP + VALUE_HEIGHT);
+		row.height = 2 * CORNER_PADDING + LABEL_HEIGHT + mostLines * (LINE_GAP + VALUE_HEIGHT);
 		out.height += row.height;
 		out.rows.push_back(row);
 	}
@@ -197,17 +185,6 @@ static ExportPlan trimmed(float circuitW, float circuitH, float scale) {
 	plan.offX = plan.offY = MARGIN;
 	plan.width = circuitW * scale + 2 * MARGIN;
 	plan.height = circuitH * scale + 2 * MARGIN;
-	return plan;
-}
-
-// Make room for a banner under the circuit.
-static ExportPlan withBanner(ExportPlan plan, const TitleBlock& block, MeasureText measure) {
-	const float width = std::max(plan.width, CORNER_WIDTH);
-	plan.offX += (width - plan.width) * 0.5f;
-	plan.width = width;
-	const float top = plan.height;
-	plan.height += layOut(block, width, measure).height;
-	plan.block = Box(0, top, width, plan.height);
 	return plan;
 }
 
@@ -250,7 +227,7 @@ ExportPlan planExport(float circuitW, float circuitH, const std::vector<Box>& pa
                       const TitleBlock& block, MeasureText measure) {
 	float scale = std::min(std::min((PAGE_WIDTH - 2 * MARGIN) / circuitW,
 	                                (PAGE_HEIGHT - 2 * MARGIN) / circuitH), MAX_CIRCUIT_SCALE);
-	const Layout layout = layOut(block, PAGE_WIDTH, measure);
+	const Layout layout = layOut(block, measure);
 	if (layout.rows.empty()) return trimmed(circuitW, circuitH, scale);
 
 	// Start as large as the page allows and shrink a little at a time until the block
@@ -258,11 +235,6 @@ ExportPlan planExport(float circuitW, float circuitH, const std::vector<Box>& pa
 	ExportPlan best;
 	for (int tries = 0; tries < 300; tries++, scale *= 0.98f) {
 		const ExportPlan bare = trimmed(circuitW, circuitH, scale);
-		if (block.layout == TitleBlockLayout::Banner) {
-			best = withBanner(bare, block, measure);
-			if (fitsPage(best)) break;
-			continue;
-		}
 		const ExportPlan below = withBoxBelow(bare, parts, layout.width, layout.height);
 		const ExportPlan beside = withBoxBeside(bare, parts, layout.width, layout.height);
 		// Of two that fit, the one with less empty space.
@@ -286,7 +258,7 @@ void drawTitleBlock(Scene& scene, const TitleBlock& block, const ExportPlan& pla
                     const Transform& toDevice, MeasureText measure) {
 	if (plan.block.empty()) return;
 	const Box& box = plan.block;
-	const Layout layout = layOut(block, box.right - box.left, measure);
+	const Layout layout = layOut(block, measure);
 
 	// Points, with y pointing up from the bottom edge: scene.text() expects y to
 	// point up, and would draw upside down otherwise.
@@ -296,20 +268,18 @@ void drawTitleBlock(Scene& scene, const TitleBlock& block, const ExportPlan& pla
 	scene.setViewport(page);
 	const float top = plan.height - box.top, bottom = plan.height - box.bottom;
 
-	const bool ruled = block.layout == TitleBlockLayout::Corner;
 	scene.fillRect(Point(box.left, bottom), Point(box.right, top), Color(1, 1, 1));
 
 	const float rule = std::max(1.0f / toDevice.a, RULE_WIDTH);   // never thinner than a pixel
 	for (const Row& row : layout.rows) {
 		const float rowTop = top - row.top;
-		if (row.top == 0 || ruled)
-			drawRule(scene, Point(box.left, rowTop), Point(box.right, rowTop), rule);
+		drawRule(scene, Point(box.left, rowTop), Point(box.right, rowTop), rule);
 		for (const Cell& cell : row.cells) {
 			const float left = box.left + cell.left;
-			if (ruled && cell.left > 0)
+			if (cell.left > 0)
 				drawRule(scene, Point(left, rowTop), Point(left, rowTop - row.height), rule);
-			const float x = left + layout.padding;
-			float y = rowTop - layout.padding;
+			const float x = left + CORNER_PADDING;
+			float y = rowTop - CORNER_PADDING;
 			scene.text(Point(x, y), cell.label.c_str(), LABEL_HEIGHT, Color(0.4f, 0.4f, 0.4f));
 			y -= LABEL_HEIGHT + LINE_GAP;
 			for (const std::string& line : cell.lines) {
@@ -318,11 +288,10 @@ void drawTitleBlock(Scene& scene, const TitleBlock& block, const ExportPlan& pla
 			}
 		}
 	}
-	if (ruled) {   // the top line is already there, from the first row
-		drawRule(scene, Point(box.left, bottom), Point(box.right, bottom), rule);
-		drawRule(scene, Point(box.left, bottom), Point(box.left, top), rule);
-		drawRule(scene, Point(box.right, bottom), Point(box.right, top), rule);
-	}
+	// The top line is already there, from the first row.
+	drawRule(scene, Point(box.left, bottom), Point(box.right, bottom), rule);
+	drawRule(scene, Point(box.left, bottom), Point(box.left, top), rule);
+	drawRule(scene, Point(box.right, bottom), Point(box.right, top), rule);
 }
 
 }  // namespace render

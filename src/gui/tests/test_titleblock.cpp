@@ -38,7 +38,6 @@ struct RecordingScene : Scene {
 	}
 };
 
-const TitleBlockLayout LAYOUTS[] = { TitleBlockLayout::Corner, TitleBlockLayout::Banner };
 // Circuits of several shapes: wide, very tall, very flat, square, a single gate.
 const float SHAPES[][2] = { {136, 60}, {30, 300}, {300, 20}, {100, 100}, {6, 4} };
 
@@ -120,15 +119,12 @@ TEST_CASE("notes wrap between words and give up after the last line") {
 TEST_CASE("the block takes no space when there is nothing to draw") {
 	const ExportPlan bare = planExport(136, 60, cells(136, 60, 1), TitleBlock(), measure);
 	CHECK(bare.block.empty());
-	for (TitleBlockLayout layout : LAYOUTS) {
-		TitleBlock block = blockWith(1);
-		block.layout = layout;
-		CHECK_FALSE(planExport(136, 60, cells(136, 60, 1), block, measure).block.empty());
-		block.setShown(TitleFieldId::Author, false);
-		const ExportPlan hidden = planExport(136, 60, cells(136, 60, 1), block, measure);
-		CHECK(hidden.block.empty());
-		CHECK(hidden.height == bare.height);
-	}
+	TitleBlock block = blockWith(1);
+	CHECK_FALSE(planExport(136, 60, cells(136, 60, 1), block, measure).block.empty());
+	block.setShown(TitleFieldId::Author, false);
+	const ExportPlan hidden = planExport(136, 60, cells(136, 60, 1), block, measure);
+	CHECK(hidden.block.empty());
+	CHECK(hidden.height == bare.height);
 }
 
 TEST_CASE("longer notes make the block taller, up to a point") {
@@ -161,32 +157,29 @@ TEST_CASE("the image is trimmed to a circuit that is as large as a page allows")
 }
 
 TEST_CASE("the block, the circuit and the page never collide") {
-	for (TitleBlockLayout layout : LAYOUTS) {
-		for (auto& shape : SHAPES) {
-			for (int step = 1; step <= 5; step++) {
-				for (int count = 1; count <= 12; count += 3) {
-					CAPTURE(shape[0]);
-					CAPTURE(step);
-					CAPTURE(count);
-					TitleBlock block = blockWith(count);
-					block.layout = layout;
-					const std::vector<Box> parts = cells(shape[0], shape[1], step);
-					const ExportPlan plan = planExport(shape[0], shape[1], parts, block, measure);
-					CHECK(plan.width <= 468.1f);
-					CHECK(plan.height <= 648.1f);
-					CHECK(plan.block.left >= 0);
-					CHECK(plan.block.top >= 0);
-					CHECK(plan.block.right <= plan.width + 0.01f);
-					CHECK(plan.block.bottom <= plan.height + 0.01f);
-					for (const Box& p : parts) {
-						const Box drawn(p.left * plan.scale + plan.offX, p.top * plan.scale + plan.offY,
-						                p.right * plan.scale + plan.offX, p.bottom * plan.scale + plan.offY);
-						CHECK_FALSE(drawn.overlaps(plan.block));
-						CHECK(drawn.left >= 0);
-						CHECK(drawn.top >= 0);
-						CHECK(drawn.right <= plan.width);
-						CHECK(drawn.bottom <= plan.height);
-					}
+	for (auto& shape : SHAPES) {
+		for (int step = 1; step <= 5; step++) {
+			for (int count = 1; count <= 12; count += 3) {
+				CAPTURE(shape[0]);
+				CAPTURE(step);
+				CAPTURE(count);
+				TitleBlock block = blockWith(count);
+							const std::vector<Box> parts = cells(shape[0], shape[1], step);
+				const ExportPlan plan = planExport(shape[0], shape[1], parts, block, measure);
+				CHECK(plan.width <= 468.1f);
+				CHECK(plan.height <= 648.1f);
+				CHECK(plan.block.left >= 0);
+				CHECK(plan.block.top >= 0);
+				CHECK(plan.block.right <= plan.width + 0.01f);
+				CHECK(plan.block.bottom <= plan.height + 0.01f);
+				for (const Box& p : parts) {
+					const Box drawn(p.left * plan.scale + plan.offX, p.top * plan.scale + plan.offY,
+					                p.right * plan.scale + plan.offX, p.bottom * plan.scale + plan.offY);
+					CHECK_FALSE(drawn.overlaps(plan.block));
+					CHECK(drawn.left >= 0);
+					CHECK(drawn.top >= 0);
+					CHECK(drawn.right <= plan.width);
+					CHECK(drawn.bottom <= plan.height);
 				}
 			}
 		}
@@ -203,40 +196,34 @@ TEST_CASE("the box uses a corner the circuit leaves empty") {
 	CHECK(with.height == without.height);
 }
 
-TEST_CASE("a wide circuit keeps its full size with either layout") {
+TEST_CASE("a wide circuit keeps its full size") {
 	const ExportPlan without = planExport(136, 60, cells(136, 60, 1), TitleBlock(), measure);
-	for (TitleBlockLayout layout : LAYOUTS) {
-		TitleBlock block = blockWith(8);
-		block.layout = layout;
-		CHECK(planExport(136, 60, cells(136, 60, 1), block, measure).scale == without.scale);
-	}
+	TitleBlock block = blockWith(8);
+	CHECK(planExport(136, 60, cells(136, 60, 1), block, measure).scale == without.scale);
 }
 
 TEST_CASE("text stays inside the block, clear of its neighbours, at a readable size") {
 	Transform toDevice;
 	toDevice.a = toDevice.d = 4;
-	for (TitleBlockLayout layout : LAYOUTS) {
-		for (auto& shape : SHAPES) {
-			for (int count = 1; count <= 12; count++) {
-				CAPTURE(shape[0]);
-				CAPTURE(count);
-				TitleBlock block = blockWith(count);
-				block.layout = layout;
-				const ExportPlan plan = planExport(shape[0], shape[1], cells(shape[0], shape[1], 1), block, measure);
-				RecordingScene scene;
-				drawTitleBlock(scene, block, plan, toDevice, measure);
-				REQUIRE(scene.texts.size() >= (std::size_t)count * 2);
-				CHECK(scene.viewport.f == doctest::Approx(plan.height * 4));   // y starts at the bottom
-				for (const auto& a : scene.texts) {
-					const float right = a.at.x + measure(a.text.c_str(), a.height);
-					CHECK(a.height >= 5);   // points, on the page
-					CHECK(a.at.x > plan.block.left);
-					CHECK(right < plan.block.right);
-					CHECK(plan.height - a.at.y > plan.block.top);
-					CHECK(plan.height - a.at.y + a.height < plan.block.bottom);
-					for (const auto& b : scene.texts)
-						if (b.at.y == a.at.y && b.at.x > a.at.x) CHECK(right < b.at.x);
-				}
+	for (auto& shape : SHAPES) {
+		for (int count = 1; count <= 12; count++) {
+			CAPTURE(shape[0]);
+			CAPTURE(count);
+			TitleBlock block = blockWith(count);
+					const ExportPlan plan = planExport(shape[0], shape[1], cells(shape[0], shape[1], 1), block, measure);
+			RecordingScene scene;
+			drawTitleBlock(scene, block, plan, toDevice, measure);
+			REQUIRE(scene.texts.size() >= (std::size_t)count * 2);
+			CHECK(scene.viewport.f == doctest::Approx(plan.height * 4));   // y starts at the bottom
+			for (const auto& a : scene.texts) {
+				const float right = a.at.x + measure(a.text.c_str(), a.height);
+				CHECK(a.height >= 5);   // points, on the page
+				CHECK(a.at.x > plan.block.left);
+				CHECK(right < plan.block.right);
+				CHECK(plan.height - a.at.y > plan.block.top);
+				CHECK(plan.height - a.at.y + a.height < plan.block.bottom);
+				for (const auto& b : scene.texts)
+					if (b.at.y == a.at.y && b.at.x > a.at.x) CHECK(right < b.at.x);
 			}
 		}
 	}

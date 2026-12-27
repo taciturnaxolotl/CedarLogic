@@ -5,7 +5,6 @@
 #include <wx/radiobut.h>
 #include <wx/sizer.h>
 
-using cl::render::TitleBlockLayout;
 using cl::render::TitleFieldId;
 using cl::render::TitleFieldInfo;
 using cl::render::titleFieldInfo;
@@ -29,11 +28,6 @@ TitleBlockDialog::TitleBlockDialog(wxWindow* parent, const TitleBlockSettings& s
 	};
 	authorCtrl = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(settings.author));
 	addRow("Author(s)", authorCtrl);
-	layoutCtrl = new wxChoice(this, wxID_ANY);
-	layoutCtrl->Append("Corner box");
-	layoutCtrl->Append("Banner");
-	layoutCtrl->SetSelection(settings.layout == TitleBlockLayout::Banner ? 1 : 0);
-	addRow("Layout", layoutCtrl);
 
 	for (const TitleFieldInfo& info : titleFieldInfos()) rows.push_back({ info.id, CustomTitleField() });
 	for (const CustomTitleField& field : settings.custom) rows.push_back({ TitleFieldId::Custom, field });
@@ -189,8 +183,6 @@ bool TitleBlockDialog::askCustom(const wxString& title, CustomTitleField& field,
 TitleBlockSettings TitleBlockDialog::getSettings() const {
 	TitleBlockSettings settings = original;
 	settings.author = authorCtrl->GetValue().utf8_string();
-	settings.layout = layoutCtrl->GetSelection() == 1 ? TitleBlockLayout::Banner
-	                                                  : TitleBlockLayout::Corner;
 	settings.nextCustomId = nextCustomId;
 	settings.custom.clear();
 	for (size_t i = 0; i < rows.size(); i++) {
