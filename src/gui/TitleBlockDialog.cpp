@@ -1,6 +1,7 @@
 #include "TitleBlockDialog.h"
 
 #include <algorithm>
+#include <utility>
 #include <wx/msgdlg.h>
 #include <wx/radiobut.h>
 #include <wx/sizer.h>
@@ -35,8 +36,8 @@ TitleBlockDialog::TitleBlockDialog(wxWindow* parent, const TitleBlockSettings& s
 	placeCtrl->SetSelection((int)settings.place);
 	addRow("Corner", placeCtrl);
 
-	for (const TitleFieldInfo& info : titleFieldInfos()) rows.push_back({ info.id, CustomTitleField() });
-	for (const CustomTitleField& field : settings.custom) rows.push_back({ TitleFieldId::Custom, field });
+	for (const TitleBlockSettings::FieldRef& ref : settings.orderedFields())
+		rows.push_back({ ref.id, ref.customId ? *settings.findCustom(ref.customId) : CustomTitleField() });
 
 	list = new wxCheckListBox(this, wxID_ANY, wxDefaultPosition,
 	                          wxSize(GetCharWidth() * 45, GetCharHeight() * 16));
@@ -50,6 +51,9 @@ TitleBlockDialog::TitleBlockDialog(wxWindow* parent, const TitleBlockSettings& s
 	addButton("Add...", &TitleBlockDialog::addCustom);
 	editBtn = addButton("Edit...", &TitleBlockDialog::editCustom);
 	deleteBtn = addButton("Delete", &TitleBlockDialog::deleteCustom);
+	buttons->AddSpacer(10);
+	upBtn = addButton("Move Up", &TitleBlockDialog::moveUp);
+	downBtn = addButton("Move Down", &TitleBlockDialog::moveDown);
 	buttons->AddStretchSpacer();
 	addButton("Restore Defaults", &TitleBlockDialog::restoreDefaults);
 	list->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { onSelect(); });
@@ -100,6 +104,8 @@ void TitleBlockDialog::onSelect() {
 	const bool custom = at != wxNOT_FOUND && rows[at].custom.id != 0;
 	editBtn->Enable(custom);
 	deleteBtn->Enable(custom);
+	upBtn->Enable(at != wxNOT_FOUND && at > 0);
+	downBtn->Enable(at != wxNOT_FOUND && at + 1 < (int)rows.size());
 	wxString text;
 	if (custom) {
 		const CustomTitleField& field = rows[at].custom;
@@ -133,10 +139,29 @@ void TitleBlockDialog::deleteCustom() {
 	fillList(std::min(at, (int)rows.size() - 1));
 }
 
-// The built-in fields only: what the user made is theirs to delete.
+void TitleBlockDialog::move(int by) {
+	const int from = list->GetSelection(), to = from + by;
+	if (from == wxNOT_FOUND || to < 0 || to >= (int)rows.size()) return;
+	std::swap(rows[from], rows[to]);
+	const bool checkedFrom = list->IsChecked(from), checkedTo = list->IsChecked(to);
+	list->Check(from, checkedTo);
+	list->Check(to, checkedFrom);
+	fillList(to);
+}
+
+// The built-in fields only, back in their usual order: what the user made is theirs
+// to delete, and goes last.
 void TitleBlockDialog::restoreDefaults() {
+	std::vector<std::pair<Row, bool>> sorted;
+	for (const TitleFieldInfo& info : titleFieldInfos())
+		sorted.push_back({ { info.id, CustomTitleField() }, info.shownByDefault });
 	for (size_t i = 0; i < rows.size(); i++)
-		if (!rows[i].custom.id) list->Check(i, titleFieldInfo(rows[i].id).shownByDefault);
+		if (rows[i].custom.id) sorted.push_back({ rows[i], list->IsChecked(i) });
+	for (size_t i = 0; i < rows.size(); i++) {
+		rows[i] = sorted[i].first;
+		list->Check(i, sorted[i].second);
+	}
+	fillList(0);
 }
 
 bool TitleBlockDialog::askCustom(const wxString& title, CustomTitleField& field, int row) {
@@ -192,7 +217,9 @@ TitleBlockSettings TitleBlockDialog::getSettings() const {
 	settings.place = titleBlockPlaces()[placeCtrl->GetSelection()].place;
 	settings.nextCustomId = nextCustomId;
 	settings.custom.clear();
+	settings.order.clear();
 	for (size_t i = 0; i < rows.size(); i++) {
+		settings.order.push_back({ rows[i].id, rows[i].custom.id });
 		if (rows[i].custom.id) {
 			settings.custom.push_back(rows[i].custom);
 			settings.custom.back().shown = list->IsChecked(i);

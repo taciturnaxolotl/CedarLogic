@@ -1,11 +1,13 @@
 #include "TitleBlockConfig.h"
 
 #include <algorithm>
+#include <wx/arrstr.h>
 #include <wx/confbase.h>
 
 #include "Settings.h"
 
 using cl::render::TitleBlockPlaceInfo;
+using cl::render::TitleFieldId;
 using cl::render::TitleFieldInfo;
 using cl::render::titleBlockPlaces;
 using cl::render::titleFieldInfos;
@@ -46,6 +48,15 @@ void loadTitleBlockSettings(wxConfigBase& conf, TitleBlockSettings& settings) {
 		settings.custom.push_back(field);
 	}
 
+	// Built-in attributes by key, custom ones by id.
+	settings.order.clear();
+	for (const wxString& key : wxSplit(conf.Read("TitleBlockOrder", ""), ',')) {
+		long id;
+		if (key.ToLong(&id)) settings.order.push_back({ TitleFieldId::Custom, (int)id });
+		for (const TitleFieldInfo& field : titleFieldInfos())
+			if (key == field.key) settings.order.push_back({ field.id, 0 });
+	}
+
 	conf.SetExpandEnvVars(expanding);
 }
 
@@ -56,6 +67,12 @@ void saveTitleBlockSettings(wxConfigBase& conf, const TitleBlockSettings& settin
 	conf.Write("TitleBlockAuthor", wxString::FromUTF8(settings.author));
 	for (const TitleFieldInfo& field : titleFieldInfos())
 		conf.Write(wxString("TitleBlockShow") + field.key, settings.isShown(field.id));
+
+	wxArrayString order;
+	for (const TitleBlockSettings::FieldRef& ref : settings.orderedFields())
+		order.Add(ref.customId ? wxString::Format("%d", ref.customId)
+		                       : wxString(cl::render::titleFieldInfo(ref.id).key));
+	conf.Write("TitleBlockOrder", wxJoin(order, ','));
 
 	conf.DeleteGroup(CUSTOM_GROUP);   // or deleted fields would come back
 	conf.Write("TitleBlockNextCustomId", settings.nextCustomId);

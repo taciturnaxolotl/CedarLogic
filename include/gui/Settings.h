@@ -53,6 +53,22 @@ struct TitleBlockSettings {
 	std::vector<CustomTitleField> custom;
 	int nextCustomId = 1;
 
+	// One attribute: a built-in one, or the custom one with this id.
+	struct FieldRef {
+		cl::render::TitleFieldId id;
+		int customId;
+		bool operator==(const FieldRef& o) const { return id == o.id && customId == o.customId; }
+	};
+	std::vector<FieldRef> order;   // may be missing some; use orderedFields()
+
+	// Every attribute, in the user's order. New ones come last.
+	std::vector<FieldRef> orderedFields() const;
+	const CustomTitleField* findCustom(int id) const {
+		for (const CustomTitleField& field : custom)
+			if (field.id == id) return &field;
+		return nullptr;
+	}
+
 	bool isShown(cl::render::TitleFieldId id) const {
 		const auto it = shown.find(id);
 		return it != shown.end() ? it->second : cl::render::titleFieldInfo(id).shownByDefault;

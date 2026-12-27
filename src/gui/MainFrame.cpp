@@ -1347,8 +1347,6 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 				[&field](const Detail& r) { return r.customId == field.id; });
 			if (row == detailRows.end()) {
 				wxTextCtrl* box = textBox("");
-				box->MoveAfterInTabOrder(detailRows.back().button ? detailRows.back().button
-				                                                  : detailRows.back().control);
 				detailRows.push_back({ TitleFieldId::Custom, box, nullptr,
 				                       new wxStaticText(&exportDialog, wxID_ANY, ""), field.id });
 				row = detailRows.end() - 1;
@@ -1365,7 +1363,22 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	};
 	auto arrangeDetails = [&]() {
 		detailsGrid->Clear(false);
+		// In the user's order. A row whose attribute was deleted sorts last, to be hidden.
+		const std::vector<TitleBlockSettings::FieldRef> order = blockSettings.orderedFields();
+		auto position = [&order](const Detail& row) {
+			return std::find(order.begin(), order.end(),
+			                 TitleBlockSettings::FieldRef{ row.id, row.customId });
+		};
+		std::stable_sort(detailRows.begin(), detailRows.end(),
+			[&position](const Detail& a, const Detail& b) { return position(a) < position(b); });
+		wxWindow* previous = blockSettingsBtn;   // the Tab key follows the same order
 		for (const Detail& row : detailRows) {
+			row.control->MoveAfterInTabOrder(previous);
+			previous = row.control;
+			if (row.button) {
+				row.button->MoveAfterInTabOrder(previous);
+				previous = row.button;
+			}
 			bool wanted = blockSettings.include;
 			if (row.customId) {
 				const CustomTitleField* field = findCustom(row.customId);
@@ -1660,19 +1673,21 @@ cl::render::TitleBlock MainFrame::makeTitleBlock(
 	cl::render::TitleBlock block;
 	block.enabled = settings.include;
 	block.place = settings.place;
-	for (const cl::render::TitleFieldInfo& info : cl::render::titleFieldInfos()) {
-		const auto replacement = typed.find(info.id);
-		if (replacement != typed.end()) values[info.id] = replacement->second;
-		else if (!values.count(info.id)) values[info.id] = automaticTitleValue(info.id);
-		block.add(info.id, values[info.id].Trim(true).Trim(false).utf8_string());
-		block.setShown(info.id, settings.isShown(info.id));
-	}
-	for (const CustomTitleField& field : settings.custom) {
-		if (!field.shown) continue;
-		const auto own = details.custom.find(field.id);
-		wxString value = field.perPage && own != details.custom.end() ? own->second
-		                                                              : wxString::FromUTF8(field.value);
-		block.addCustom(field.name, value.Trim(true).Trim(false).utf8_string());
+	auto trimmed = [](wxString value) { return value.Trim(true).Trim(false).utf8_string(); };
+	for (const TitleBlockSettings::FieldRef& ref : settings.orderedFields()) {
+		if (ref.customId) {
+			const CustomTitleField& field = *settings.findCustom(ref.customId);
+			if (!field.shown) continue;
+			const auto own = details.custom.find(field.id);
+			block.addCustom(field.name, trimmed(field.perPage && own != details.custom.end()
+			                                    ? own->second : wxString::FromUTF8(field.value)));
+			continue;
+		}
+		const auto replacement = typed.find(ref.id);
+		if (replacement != typed.end()) values[ref.id] = replacement->second;
+		else if (!values.count(ref.id)) values[ref.id] = automaticTitleValue(ref.id);
+		block.add(ref.id, trimmed(values[ref.id]));
+		block.setShown(ref.id, settings.isShown(ref.id));
 	}
 	return block;
 }

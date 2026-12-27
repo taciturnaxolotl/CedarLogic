@@ -32,6 +32,9 @@ private:
 	void addCustom();
 	void editCustom();
 	void deleteCustom();
+	void move(int by);
+	void moveUp() { move(-1); }
+	void moveDown() { move(1); }
 	void restoreDefaults();
 	// Ask for a custom field's name and value. False if the user cancels.
 	bool askCustom(const wxString& title, CustomTitleField& field, int row);
@@ -45,4 +48,6 @@ private:
 	wxStaticText* meaning;
 	wxButton* editBtn;
 	wxButton* deleteBtn;
+	wxButton* upBtn;
+	wxButton* downBtn;
 };
