@@ -41,7 +41,7 @@ tasks:
           #
           # Any branch, unless REF says otherwise: which branch built the
           # toolchain does not matter, and since Skia is rebuilt on release the
-          # runs that still have artifacts sit on tags rather than on master.
+          # runs that still have artifacts sit on tags rather than on main.
           for candidate in $(gh run list --workflow skia.yml --status success \
                                {{if .REF}}--branch {{.REF}}{{end}} \
                                --limit 20 --json databaseId --jq '.[].databaseId'); do
@@ -203,8 +203,8 @@ tasks:
         sh: gh release view {{.NEXT}} --json isDraft -q .isDraft 2>/dev/null || echo "none"
     prompt: 'This will release {{.NEXT}} ({{if eq .DRAFTED "true"}}announcement drafted{{else}}no announcement drafted, see `task notes`{{end}}). Continue?'
     preconditions:
-      - sh: '[ "{{.BRANCH}}" = "master" ]'
-        msg: Not on master
+      - sh: '[ "{{.BRANCH}}" = "main" ]'
+        msg: Not on main
       - sh: "[ $(git status --porcelain | wc -l) -eq 0 ]"
         msg: Git is dirty
       - sh: 'gh run list --workflow ci.yml --commit $(git rev-parse HEAD) --status success --json conclusion -q ".[0].conclusion" | grep -q success'
@@ -219,4 +219,4 @@ tasks:
       # without it the release tag lands on GitHub unverified next to signed commits.
       - git tag --sign -m "{{.NEXT}}" {{.NEXT}}
       - echo "Pushing {{.NEXT}}..."
-      - git push origin master --follow-tags
+      - git push origin main --follow-tags

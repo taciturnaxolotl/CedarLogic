@@ -30,7 +30,7 @@ task release
 
 It refuses to run unless:
 
-- you are on `master`,
+- you are on `main`,
 - the working tree is clean,
 - CI passed for the commit you are releasing.
 
@@ -59,7 +59,7 @@ both, or the announcement ends up drafted against a tag nobody releases.
    freshly stamped `.github/release-footer.md`, and publishes the release with
    the artifacts and `checksums.txt`,
 3. regenerates `docs/appcast.xml` so Sparkle and WinSparkle offer the update,
-   and commits it back to `master`,
+   and commits it back to `main`,
 4. publishes the WASM bundle to npm.
 
 Because step 2 only ever regenerates what sits below the marker, re-running the
