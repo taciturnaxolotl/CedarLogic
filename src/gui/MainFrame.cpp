@@ -918,6 +918,10 @@ void MainFrame::OnPreferences(wxCommandEvent& event) {
 		GetMenuBar()->Check(View_WireConn, appConfig().appSettings.wireConnVisible);
 
 		if (currentCanvas != NULL) currentCanvas->Update();
+      
+      // Save settings immediately upon applying changes,
+      // Avoids loss of settings updates in case app crashes
+      saveSettings();
 	}
 }
 
