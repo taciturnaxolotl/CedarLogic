@@ -918,6 +918,10 @@ void MainFrame::OnPreferences(wxCommandEvent& event) {
 		GetMenuBar()->Check(View_WireConn, appConfig().appSettings.wireConnVisible);
 
 		if (currentCanvas != NULL) currentCanvas->Update();
+
+		// Save settings immediately upon applying changes,
+		// Avoids loss of settings updates in case app crashes
+		saveSettings();
 	}
 }
 
@@ -1533,6 +1537,10 @@ void MainFrame::saveSettings() {
 	conf->Write("WireConnVisible", settings.wireConnVisible);
 	conf->Write("GridlineVisible", settings.gridlineVisible);
 	conf->Write("RightClickRotate", settings.rightClickRotate);
+
+	// Save to disk immediately
+	// (previously app would close before wx could save)
+	conf->Flush();
 }
 
 void MainFrame::ResumeExecution() {
