@@ -350,8 +350,7 @@ MainFrame::MainFrame(const wxString& title, string cmdFilename)
 
 	mainSizer = new wxBoxSizer( wxHORIZONTAL );
 	wxBoxSizer* leftPaneSizer = new wxBoxSizer( wxVERTICAL );
-	wxSize sz = this->GetClientSize();
-	
+
 	// now a gate palette for the library
 	gatePalette = new PaletteFrame(this, wxID_ANY, wxDefaultPosition, wxDefaultSize);
 	leftPaneSizer->Add( gatePalette, wxSizerFlags(1).Expand().Border(wxALL, 0) );
