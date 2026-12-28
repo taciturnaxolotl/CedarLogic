@@ -35,7 +35,7 @@ tasks:
       - |
         rid="{{.RUN}}"
         if [ -z "$rid" ]; then
-          # Skia is rebuilt rarely and artifacts expire after 90 days, so the
+          # Skia is rebuilt rarely and artifacts expire after 14 days, so the
           # newest successful run is usually not one you can still download
           # from. Walk back until a run still has the artifact.
           #

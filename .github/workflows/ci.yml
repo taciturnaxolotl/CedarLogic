@@ -79,6 +79,9 @@ jobs:
   # only the dist upload always runs.
   skia:
     uses: ./.github/workflows/skia.yml
+    with:
+      # Nothing here builds the macOS app, so don't wait on a scarce macOS runner.
+      platforms: '["linux", "windows"]'
 
   build-linux:
     name: Full Linux build + ctest

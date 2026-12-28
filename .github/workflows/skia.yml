@@ -9,11 +9,15 @@ name: Skia (build + cache)
 
 on:
   workflow_dispatch:
-  # Callable so consumers (release.yml) can depend on the dist directly instead
+  # Callable so consumers (ci.yml, release.yml) can depend on the dist directly instead
   # of fishing the artifact out of some earlier run: the dist is then produced in
   # the same run and can't be missing or expired. The build itself is skipped on
   # a cache hit -- only the dist upload always runs.
   workflow_call:
+    inputs:
+      platforms:
+        description: JSON list of the platforms to build
+        type: string
   push:
     paths:
       - '.github/workflows/skia.yml'
@@ -31,7 +35,7 @@ env:
 jobs:
   build:
     name: Skia (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON('{"linux":"ubuntu-22.04","windows":"windows-2022","macos":"macos-26"}')[matrix.name] }}
     timeout-minutes: 120
     strategy:
       # Each platform is an independent go/no-go signal -- one failing must not
@@ -39,10 +43,8 @@ jobs:
       # validator; macOS the least certain).
       fail-fast: false
       matrix:
-        include:
-          - { name: linux,   os: ubuntu-22.04, args: linux }
-          - { name: windows, os: windows-2022, args: windows }
-          - { name: macos,   os: macos-26,     args: macos }
+        # Empty unless a caller narrows it.
+        name: ${{ fromJSON(inputs.platforms || '["linux", "windows", "macos"]') }}
     steps:
       - name: Checkout CedarLogic (GN args only)
         uses: actions/checkout@v7
@@ -60,7 +62,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/skia-args"
-          cat cmake/skia-args/common.gn "cmake/skia-args/${{ matrix.args }}.gn" \
+          cat cmake/skia-args/common.gn "cmake/skia-args/${{ matrix.name }}.gn" \
             > "$RUNNER_TEMP/skia-args/effective.gn"
           echo "----- base GN args (${{ matrix.name }}) -----"
           cat "$RUNNER_TEMP/skia-args/effective.gn"
@@ -70,7 +72,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: skia-dist
-          key: skia-${{ matrix.name }}-${{ env.SKIA_REF }}-h3-${{ hashFiles('cmake/skia-args/common.gn', format('cmake/skia-args/{0}.gn', matrix.args)) }}
+          key: skia-${{ matrix.name }}-${{ env.SKIA_REF }}-h3-${{ hashFiles('cmake/skia-args/common.gn', format('cmake/skia-args/{0}.gn', matrix.name)) }}
 
       - name: Clone Skia
         if: steps.cache.outputs.cache-hit != 'true'
