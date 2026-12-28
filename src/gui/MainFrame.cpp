@@ -1429,6 +1429,7 @@ wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float
 		cl::render::RenderStyle style = noColor ? cl::render::RenderStyle::print()
 		                                        : cl::render::RenderStyle::screen();
 		style.showGrid = withGrid;
+		style.showSelection = false;
 		if (!cl::render::skiaRenderToRGB(w, h,
 				[canvas, &style, w, h](cl::render::Scene &scene) {
 					canvas->renderToScene(scene, style, w, h);
