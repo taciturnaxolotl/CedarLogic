@@ -10,14 +10,7 @@ class SettingsDialog : public wxDialog {
 public:
 	SettingsDialog(wxWindow* parent);
 
-	bool getWireConnVisible() const;
-	double getWireConnRadius() const;
-	int getPinHitZone() const;
-	int getWireHitZone() const;
-	bool getGridlineVisible() const;
-	bool getRightClickRotate() const;
-	int getRefreshRate() const;
-	int getAutosaveSeconds() const;   // 0 = off
+	void applyTo(ApplicationSettings& settings) const;
 
 private:
 	wxCheckBox* wireConnVisibleCtrl;

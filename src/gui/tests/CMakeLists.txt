@@ -260,6 +260,24 @@ endif()
 
 add_test(NAME crashissue_tests COMMAND test_crashissue)
 
+# Loading and saving settings. The one test here that links the real wxWidgets,
+# since the config file is wx's.
+add_executable(test_settings
+	"${CMAKE_CURRENT_SOURCE_DIR}/test_settings.cpp"
+	"${PROJECT_SOURCE_DIR}/src/gui/Settings.cpp"
+)
+target_include_directories(test_settings PRIVATE
+	"${PROJECT_SOURCE_DIR}/include/gui"
+)
+# A system wxWidgets found by find_package has no wx::base target.
+if(TARGET wx::base)
+	target_link_libraries(test_settings PRIVATE doctest::doctest wx::base)
+else()
+	target_link_libraries(test_settings PRIVATE doctest::doctest ${wxWidgets_LIBRARIES})
+endif()
+
+add_test(NAME settings_tests COMMAND test_settings)
+
 # The POSIX crash handler, run against real crashes in a forked child. Not
 # sanitized: the sanitizers install signal handlers of their own.
 if(NOT WIN32)

@@ -62,17 +62,13 @@ SettingsDialog::SettingsDialog(wxWindow* parent)
 	SetSizerAndFit(topSizer);
 }
 
-bool SettingsDialog::getWireConnVisible() const { return wireConnVisibleCtrl->GetValue(); }
-double SettingsDialog::getWireConnRadius() const { return wireConnRadiusCtrl->GetValue(); }
-int SettingsDialog::getPinHitZone() const { return pinHitZoneCtrl->GetValue(); }
-int SettingsDialog::getWireHitZone() const { return wireHitZoneCtrl->GetValue(); }
-bool SettingsDialog::getGridlineVisible() const { return gridlineVisibleCtrl->GetValue(); }
-bool SettingsDialog::getRightClickRotate() const { return rightClickRotateCtrl->GetValue(); }
-int SettingsDialog::getAutosaveSeconds() const {
-	return autosaveMinutesCtrl->GetValue() * 60;
-}
-
-int SettingsDialog::getRefreshRate() const {
-	int fps = refreshRateCtrl->GetValue();
-	return (fps > 0) ? 1000 / fps : 16;
+void SettingsDialog::applyTo(ApplicationSettings& settings) const {
+	settings.wireConnVisible = wireConnVisibleCtrl->GetValue();
+	settings.wireConnRadius = (float)wireConnRadiusCtrl->GetValue();
+	settings.pinHitZone = (float)pinHitZoneCtrl->GetValue();
+	settings.wireHitZone = (float)wireHitZoneCtrl->GetValue();
+	settings.gridlineVisible = gridlineVisibleCtrl->GetValue();
+	settings.rightClickRotate = rightClickRotateCtrl->GetValue();
+	settings.refreshRate = 1000 / refreshRateCtrl->GetValue();   // the control's minimum is 10
+	settings.autosaveSeconds = autosaveMinutesCtrl->GetValue() * 60;
 }

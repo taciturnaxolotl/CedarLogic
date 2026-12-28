@@ -132,7 +132,7 @@ public:
 	void OnDownloadLatestVersion(wxCommandEvent& event);
 	void OnKeyboardShortcuts(wxCommandEvent& event);
 	
-	void saveSettings( void );
+	void rememberGeometry();
 	
 	void ResumeExecution ( void );
 	
@@ -297,7 +297,6 @@ private:
 	// Instance variables
 	bool sizeChanged;
 	wxString pendingOpenPath;  // from Finder or the command line, opened by the next drain
-	wxString lastDirectory;
 	wxString openedFilename;
 	int loadedFileFormat = 3;  // format the current circuit was opened from (1/2/3); 3 for new
 	bool saveFormatDecided = false;  // user has answered the keep-or-migrate prompt for this file

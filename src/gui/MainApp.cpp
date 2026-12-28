@@ -150,16 +150,17 @@ bool MainApp::OnInit()
 #ifdef _WIN32
 	// Windows hands the .chm to the system help viewer.
 	helpController = new wxHelpController;
-	helpController->Initialize(appConfig().appSettings.helpFile);
+	helpController->Initialize(appConfig().resourcesDir + "res/KLS_Logic.chm");
 #else
 	// Everywhere else wx renders the help book itself, from the same loose
 	// HTML the .chm is built from. Linux used to be pointed at the .chm too,
 	// which wx cannot open without libmspack, so help there did nothing at all.
 	helpController = new wxHtmlHelpController(wxHF_DEFAULT_STYLE | wxHF_OPEN_FILES);
 	// Only load help if the file exists to avoid blocking
-	if (wxFileExists(appConfig().appSettings.helpFile)) {
-		if (!helpController->AddBook(appConfig().appSettings.helpFile)) {
-			wxLogWarning("Failed to load help file: %s", appConfig().appSettings.helpFile);
+	const wxString helpFile = appConfig().resourcesDir + "res/help/KLS_Logic.hhp";
+	if (wxFileExists(helpFile)) {
+		if (!helpController->AddBook(helpFile)) {
+			wxLogWarning("Failed to load help file: %s", helpFile);
 		}
 	}
 #endif
@@ -572,49 +573,13 @@ void MainApp::loadSettings() {
 	cl::render::setFontSearchDir(appConfig().resourcesDir.c_str());
 #endif
 
-	wxFileConfig *conf = new wxFileConfig("CedarLogic");
-	wxConfigBase::Set(conf);
+	// wx's help window keeps its layout in the default config. Its own file, so
+	// that flushing it cannot put back old settings.
+	wxConfigBase::Set(new wxFileConfig("CedarLogicHelp"));
 	wxConfigBase::DontCreateOnDemand();
 
-	wxString str;
-#ifdef _WIN32
-	conf->Read("HelpFile", &str, "res/KLS_Logic.chm");
-#else
-	conf->Read("HelpFile", &str, "res/help/KLS_Logic.hhp");
-	// Older builds pointed every platform at the Windows .chm, and that value is
-	// still sitting in existing config files. wx cannot read a .chm here, so
-	// honouring it would just open an empty help window.
-	if (str.Lower().EndsWith(".chm")) {
-		str = "res/help/KLS_Logic.hhp";
-	}
-#endif
-	appConfig().appSettings.helpFile = appConfig().resourcesDir + str;
-
-	conf->Read("LastDirectory", &str, "");
-	appConfig().appSettings.lastDir = str;
-
-	conf->Read("FrameWidth", &appConfig().appSettings.mainFrameWidth, 600);
-	conf->Read("FrameHeight", &appConfig().appSettings.mainFrameHeight, 600);
-	conf->Read("FrameLeft", &appConfig().appSettings.mainFrameLeft, 20);
-	conf->Read("FrameTop", &appConfig().appSettings.mainFrameTop, 20);
-	conf->Read("RefreshRate", &appConfig().appSettings.refreshRate, 16); // ms (~60 FPS)
-	conf->Read("AutosaveSeconds", &appConfig().appSettings.autosaveSeconds, 180);
-	conf->Read("TimeStep", &appConfig().appSettings.timePerStep, 25); // ms
-	conf->Read("WireConnRadius", &appConfig().appSettings.wireConnRadius, 0.18f);
-	conf->Read("PinHitZone", &appConfig().appSettings.pinHitZone, 5.0f);
-	conf->Read("WireHitZone", &appConfig().appSettings.wireHitZone, 5.0f);
-	// The ranges the step slider and SettingsDialog allow; a hand-edited 0 step divides by zero.
-	ApplicationSettings &s = appConfig().appSettings;
-	s.timePerStep = std::min(std::max(s.timePerStep, 1), 500);
-	s.wireConnRadius = std::min(std::max(s.wireConnRadius, 0.05f), 1.0f);
-	s.pinHitZone = std::min(std::max(s.pinHitZone, 2.0f), 20.0f);
-	s.wireHitZone = std::min(std::max(s.wireHitZone, 2.0f), 20.0f);
-	appConfig().timeStepMod = s.timePerStep;
-	conf->Read("WireConnVisible", &appConfig().appSettings.wireConnVisible, true);
-	conf->Read("GridlineVisible", &appConfig().appSettings.gridlineVisible, true);
-	conf->Read("RightClickRotate", &appConfig().appSettings.rightClickRotate, true);
-
-	placeMainFrame(s);
+	appConfig().load();
+	placeMainFrame(appConfig().appSettings);
 }
 
 int MainApp::OnExit() {

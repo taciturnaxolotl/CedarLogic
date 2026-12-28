@@ -34,7 +34,6 @@
 #include "wx/toolbar.h"
 #include "wx/clipbrd.h"
 #include "wx/dataobj.h"
-#include "wx/config.h"
 #include "wx/checkbox.h"
 #include "wx/radiobox.h"
 #include "wx/stattext.h"
@@ -69,7 +68,7 @@ DECLARE_APP(MainApp)
 // so with two poll intervals per frame, ~8 ms gives a ~16 ms round-trip (~60
 // fps). The old 20 ms poll was coarser than the target and capped it near 16
 // fps. Simulation *speed* is unaffected: each step advances by
-// elapsed-time/timeStepMod (with the remainder carried over), not per-tick, so
+// elapsed-time/timePerStep (with the remainder carried over), not per-tick, so
 // a finer poll just means smaller, more frequent steps -- not a faster sim.
 static const int TIMER_POLL_MS = 8;
 
@@ -152,10 +151,6 @@ MainFrame::MainFrame(const wxString& title, string cmdFilename)
     SetIcon(wxICON(appicon));
 #endif
 	currentCanvas = nullptr;
-
-	// Set default locations
-	if (appConfig().appSettings.lastDir == "") lastDirectory = wxGetHomeDir();
-	else lastDirectory = appConfig().appSettings.lastDir;  // added cast KAS
 
 	//////////////////////////////////////////////////////////////////////////
     // create a menu bar
@@ -313,9 +308,9 @@ MainFrame::MainFrame(const wxString& title, string cmdFilename)
 	unlockedIcon = icon("lock.open.fill", "unlocked");
 	toolBar->AddTool(Tool_Pause, "Pause/Resume", pauseIcon, "Pause/Resume", wxITEM_CHECK);
 	toolBar->AddTool(Tool_Step, "Step", icon("forward.frame.fill", "step"), "Step");
-	timeStepModSlider = new wxSlider(toolBar, wxID_ANY, appConfig().timeStepMod, 1, 500, wxDefaultPosition, wxSize(125,-1), wxSL_HORIZONTAL);
+	timeStepModSlider = new wxSlider(toolBar, wxID_ANY, appConfig().appSettings.timePerStep, 1, 500, wxDefaultPosition, wxSize(125,-1), wxSL_HORIZONTAL);
 	wxString oss;
-	oss << appConfig().timeStepMod << "ms";
+	oss << appConfig().appSettings.timePerStep << "ms";
 	timeStepModVal = new wxStaticText(toolBar, wxID_ANY, oss, wxDefaultPosition, wxSize(45, -1), wxSUNKEN_BORDER | wxALIGN_RIGHT | wxST_NO_AUTORESIZE);
 	// Label + tooltip so it's clear this sets the simulation step size / speed.
 	wxStaticText* timeStepModLabel = new wxStaticText(toolBar, wxID_ANY, "Sim step ");
@@ -490,7 +485,8 @@ MainFrame::MainFrame(const wxString& title, string cmdFilename)
 
 MainFrame::~MainFrame() {
 
-	saveSettings();
+	rememberGeometry();
+	appConfig().save();
 
 	// Stop the cadence pump before anything it touches goes away.
 	simPumpRun = false;
@@ -630,9 +626,9 @@ void MainFrame::OnOpen(wxCommandEvent& WXUNUSED(event)) {
 	replaceDocument([this]() {
 		wxFileDialog dialog(this, "Open a circuit", wxEmptyString, wxEmptyString,
 			"Circuit files (*.cdl)|*.cdl", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-		dialog.SetDirectory(lastDirectory);
+		dialog.SetDirectory(appConfig().appSettings.lastDir);
 		if (dialog.ShowModal() != wxID_OK) return;
-		lastDirectory = dialog.GetDirectory();
+		appConfig().appSettings.lastDir = dialog.GetDirectory().ToStdString();
 		loadCircuitFile(dialog.GetPath().ToStdString(), false);
 	});
 }
@@ -861,7 +857,7 @@ bool MainFrame::saveDocumentAs() {
 	// Where it came from beats where they last were: the point of a recovery is
 	// to put the work back roughly where they lost it.
 	dialog.SetDirectory(recoveredFrom.empty()
-		? lastDirectory : wxFileName(recoveredFrom).GetPath());
+		? wxString(appConfig().appSettings.lastDir) : wxFileName(recoveredFrom).GetPath());
 	if (dialog.ShowModal() != wxID_OK) return false;
 	wxString path = dialog.GetPath();
 	// Ask before overwriting a file someone else has open.
@@ -891,38 +887,30 @@ void MainFrame::OnOscope(wxCommandEvent& WXUNUSED(event)) {
 
 void MainFrame::OnViewGridline(wxCommandEvent& event) {
 	appConfig().appSettings.gridlineVisible = event.IsChecked();
+	appConfig().save();
 	if (currentCanvas != NULL) currentCanvas->Update();
 }
 
 void MainFrame::OnViewWireConn(wxCommandEvent& event) {
 	appConfig().appSettings.wireConnVisible = event.IsChecked();
+	appConfig().save();
 	if (currentCanvas != NULL) currentCanvas->Update();
 }
 
 void MainFrame::OnPreferences(wxCommandEvent& event) {
 	SettingsDialog dlg(this);
-	if (dlg.ShowModal() == wxID_OK) {
-		appConfig().appSettings.wireConnVisible = dlg.getWireConnVisible();
-		appConfig().appSettings.wireConnRadius = (float)dlg.getWireConnRadius();
-		appConfig().appSettings.pinHitZone = (float)dlg.getPinHitZone();
-		appConfig().appSettings.wireHitZone = (float)dlg.getWireHitZone();
-		appConfig().appSettings.gridlineVisible = dlg.getGridlineVisible();
-		appConfig().appSettings.rightClickRotate = dlg.getRightClickRotate();
-		appConfig().appSettings.refreshRate = dlg.getRefreshRate();
-		appConfig().appSettings.autosaveSeconds = dlg.getAutosaveSeconds();
-		applyAutosaveInterval();
+	if (dlg.ShowModal() != wxID_OK) return;
+	ApplicationSettings &settings = appConfig().appSettings;
+	dlg.applyTo(settings);
+	appConfig().save();
+	applyAutosaveInterval();
 
-		// The same two settings are reachable from the View menu; keep its
-		// checkmarks in step with what the dialog just wrote.
-		GetMenuBar()->Check(View_Gridline, appConfig().appSettings.gridlineVisible);
-		GetMenuBar()->Check(View_WireConn, appConfig().appSettings.wireConnVisible);
+	// The same two settings are reachable from the View menu; keep its
+	// checkmarks in step with what the dialog just wrote.
+	GetMenuBar()->Check(View_Gridline, settings.gridlineVisible);
+	GetMenuBar()->Check(View_WireConn, settings.wireConnVisible);
 
-		if (currentCanvas != NULL) currentCanvas->Update();
-
-		// Save settings immediately upon applying changes,
-		// Avoids loss of settings updates in case app crashes
-		saveSettings();
-	}
+	if (currentCanvas != NULL) currentCanvas->Update();
 }
 
 // Cadence pump event (posted from simPumpThread). Runs the same work the two
@@ -946,11 +934,11 @@ void MainFrame::stepSimulation() {
 	// could only land on a ~16ms grid, giving alternating 16/32ms gaps forever.
 	// Since the oscilloscope plots one sample per step, that 2:1 jitter was
 	// exactly the uneven trace (and the uneven clock on the canvas).
-	if (simBridge().appSystemTime.Time() < appConfig().timeStepMod) return;
+	if (simBridge().appSystemTime.Time() < appConfig().appSettings.timePerStep) return;
 	simBridge().appSystemTime.Pause();
 	if (gCircuit->panic) return;
 
-	const long step = appConfig().timeStepMod;
+	const long step = appConfig().appSettings.timePerStep;
 	long elapsed = simBridge().appSystemTime.Time();
 
 	// Cap how much wall time a single step is allowed to make up. The clock runs
@@ -1381,7 +1369,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 		wxString caption = "Export Circuit";
 		wxString wildcard = "SVG (*.svg)|*.svg|PNG (*.png)|*.png|Bitmap (*.bmp)|*.bmp";
 		wxFileDialog saveDialog(this, caption, wxEmptyString, "", wildcard, wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-		saveDialog.SetDirectory(lastDirectory);
+		saveDialog.SetDirectory(appConfig().appSettings.lastDir);
 
 		if (saveDialog.ShowModal() == wxID_OK) {
 			wxString path = saveDialog.GetPath();
@@ -1414,7 +1402,7 @@ void MainFrame::OnExportV2(wxCommandEvent& WXUNUSED(event)) { exportCopy("Export
 // Write a copy in an older format without changing the open document.
 void MainFrame::exportCopy(const wxString &caption, int format) {
 	wxFileDialog dialog(this, caption, wxEmptyString, "", "Circuit files (*.cdl)|*.cdl", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-	dialog.SetDirectory(lastDirectory);
+	dialog.SetDirectory(appConfig().appSettings.lastDir);
 	if (dialog.ShowModal() == wxID_OK) saveAndReport(dialog.GetPath(), format, "Export");
 }
 
@@ -1509,38 +1497,19 @@ void MainFrame::OnHelpContents(wxCommandEvent& event) {
 void MainFrame::OnTimeStepModSlider(wxScrollEvent& event) {
 	// Update the value first, then rebuild the label from it -- otherwise the
 	// readout lags one change behind the slider.
-	appConfig().timeStepMod = timeStepModSlider->GetValue();
+	appConfig().appSettings.timePerStep = timeStepModSlider->GetValue();
 	wxString oss;
-	oss << appConfig().timeStepMod << "ms";
+	oss << appConfig().appSettings.timePerStep << "ms";
 	timeStepModVal->SetLabel(oss);
 }
 
 
-void MainFrame::saveSettings() {
-	wxConfigBase *conf = wxConfigBase::Get();
-	auto settings = appConfig().appSettings;
-
+void MainFrame::rememberGeometry() {
 	// A minimized or maximized frame's geometry is not where it should reopen.
-	if (!IsIconized() && !IsMaximized()) {
-		conf->Write("FrameWidth", GetSize().GetWidth());
-		conf->Write("FrameHeight", GetSize().GetHeight());
-		conf->Write("FrameLeft", GetPosition().x);
-		conf->Write("FrameTop", GetPosition().y);
-	}
-	conf->Write("TimeStep", appConfig().timeStepMod);
-	conf->Write("RefreshRate", settings.refreshRate);
-	conf->Write("AutosaveSeconds", settings.autosaveSeconds);
-	conf->Write("LastDirectory", lastDirectory);
-	conf->Write("WireConnRadius", settings.wireConnRadius);
-	conf->Write("PinHitZone", settings.pinHitZone);
-	conf->Write("WireHitZone", settings.wireHitZone);
-	conf->Write("WireConnVisible", settings.wireConnVisible);
-	conf->Write("GridlineVisible", settings.gridlineVisible);
-	conf->Write("RightClickRotate", settings.rightClickRotate);
-
-	// Save to disk immediately
-	// (previously app would close before wx could save)
-	conf->Flush();
+	if (IsIconized() || IsMaximized()) return;
+	ApplicationSettings &s = appConfig().appSettings;
+	GetSize(&s.mainFrameWidth, &s.mainFrameHeight);
+	GetPosition(&s.mainFrameLeft, &s.mainFrameTop);
 }
 
 void MainFrame::ResumeExecution() {
