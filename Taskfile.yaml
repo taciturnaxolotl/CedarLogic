@@ -103,7 +103,7 @@ tasks:
       CEDARLOGIC_RESOURCES_DIR: build/release
     cmds:
       - task: build
-      - '{{if eq OS "darwin"}}./build/release/CedarLogic.app/Contents/MacOS/CedarLogic{{else}}./build/release/CedarLogic{{exeExt}}{{end}} {{.CLI_ARGS}}'
+      - '{{if eq OS "darwin"}}./build/release/CedarLogic.app/Contents/MacOS/CedarLogic{{else if eq OS "windows"}}./build/release/Release/CedarLogic.exe{{else}}./build/release/CedarLogic{{end}} {{.CLI_ARGS}}'
 
   test:
     desc: Run the full test suite
