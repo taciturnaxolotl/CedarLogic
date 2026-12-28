@@ -586,8 +586,8 @@ private:
 	
 	//used for highlighting the last read and
 	//written in the pop-up
-	long lastWritten;
-	long lastRead;
+	long lastWritten = -1; // -1: nothing yet, default
+	long lastRead = -1;
 };
 //End of edit
 
