@@ -91,7 +91,7 @@ else()
     set(USE_SYSWX_DEF FALSE)
 endif()
 set(USE_SYSTEM_WXWIDGETS "${USE_SYSWX_DEF}" CACHE BOOL
-    "Use the system version of wxWidgets or build it from soruce")
+    "Use the system version of wxWidgets or build it from source")
 
 if (USE_SYSTEM_WXWIDGETS)
     if(WIN32)
