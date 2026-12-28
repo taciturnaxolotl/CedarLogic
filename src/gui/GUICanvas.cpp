@@ -1366,7 +1366,6 @@ void GUICanvas::pasteBlockFromClipboard () {
 	selectedGates.clear();
 	preMove.clear();
 	unordered_map< unsigned long, guiGate* >::iterator thisGate = gateList.begin();
-	unsigned long snapToGateID = 0;
 	GLPoint2f gatecoord;
 	// paste only to snapped point
 	GLPoint2f mc = getSnappedPoint(getMouseCoords());
@@ -1392,18 +1391,16 @@ void GUICanvas::pasteBlockFromClipboard () {
 		if ((thisGate->second)->isSelected()) {
 			if (ref) {
 				(thisGate->second)->getGLcoords(temp.x, temp.y);
-				float diffx = gatecoord.x - minPoint.x, diffy = gatecoord.y - minPoint.y;
+				float diffx = temp.x - minPoint.x, diffy = temp.y - minPoint.y;
 				double newMag = (diffx * diffx) + (diffy * diffy);
 				if (newMag < minMagnitude) {
 					minMagnitude = newMag;
 					gatecoord = temp;
-					snapToGateID = (thisGate->first);
 				}
 			} else {
 				(thisGate->second)->getGLcoords(gatecoord.x, gatecoord.y);
 				float diffx = gatecoord.x - minPoint.x, diffy = gatecoord.y - minPoint.y;
 				minMagnitude = (diffx * diffx) + (diffy * diffy);
-				snapToGateID = (thisGate->first);
 				ref = true;
 			}
 		}
