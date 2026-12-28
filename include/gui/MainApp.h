@@ -74,7 +74,7 @@ public:
 #endif
     
 	// Palette drag state (newGateToDrag / showDragImage) moved to the PaletteDrag
-	// service, and the render-mode flags (doingBitmapExport / headlessRender) to
+	// service, and the render-mode flag (headlessRender) to
 	// the RenderMode service (Workstream C); via paletteDrag()/renderMode().
 
 	ofstream logfile;

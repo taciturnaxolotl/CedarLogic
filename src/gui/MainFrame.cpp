@@ -1412,10 +1412,6 @@ void MainFrame::OnCopyToClipboard(wxCommandEvent& event) {
 }
 
 wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float lineWeight) {
-	bool gridlineVisible = appConfig().appSettings.gridlineVisible;
-	appConfig().appSettings.gridlineVisible = withGrid;
-	renderMode().doingBitmapExport = true;
-
 	// Render through Skia into an offscreen raster surface. This replaces the old
 	// offscreen-GL readback: no second (unshared) GL context, and the same
 	// renderer as the screen, so an export matches what the canvas shows.
@@ -1426,10 +1422,7 @@ wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float
 	wxImage circuitImage(w, h);
 	{
 		GUICanvas *canvas = currentCanvas;
-		cl::render::RenderStyle style = noColor ? cl::render::RenderStyle::print()
-		                                        : cl::render::RenderStyle::screen();
-		style.showGrid = withGrid;
-		style.showSelection = false;
+		cl::render::RenderStyle style = cl::render::RenderStyle::forExport(withGrid, noColor);
 		if (!cl::render::skiaRenderToRGB(w, h,
 				[canvas, &style, w, h](cl::render::Scene &scene) {
 					canvas->renderToScene(scene, style, w, h);
@@ -1439,13 +1432,7 @@ wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float
 			circuitImage.Clear(0xFF);   // white, so a failure exports blank not garbage
 		}
 	}
-	wxBitmap circuitBitmap(circuitImage);
-
-	// restore grid display setting
-	appConfig().appSettings.gridlineVisible = gridlineVisible;
-	renderMode().doingBitmapExport = false;
-
-	return circuitBitmap;
+	return wxBitmap(circuitImage);
 }
 
 void MainFrame::OnPause(wxCommandEvent& event) {
@@ -1953,26 +1940,12 @@ bool MainFrame::dumpWireDrag(const std::string &gateA, const std::string &gateB,
 	return true;
 }
 
-// Build the export RenderStyle from the dialog's choices: black-on-white with
-// no live signal colors when "Black & White" is picked (print intent), full
-// color otherwise. Selection overlays never belong in an exported file.
-#ifdef WITH_SKIA
-static cl::render::RenderStyle exportStyle(bool showGrid, bool noColor) {
-	cl::render::RenderStyle style;
-	style.colorOutput = !noColor;
-	style.showLiveState = !noColor;
-	style.showGrid = showGrid;
-	style.showSelection = false;
-	return style;
-}
-#endif
-
 bool MainFrame::renderToSvgSkia(const wxString &path, int width, int height,
                                 bool showGrid, bool noColor, float strokeScale) {
 #ifdef WITH_SKIA
 	if (currentCanvas == NULL) return false;
 	GUICanvas *canvas = currentCanvas;
-	cl::render::RenderStyle style = exportStyle(showGrid, noColor);
+	cl::render::RenderStyle style = cl::render::RenderStyle::forExport(showGrid, noColor);
 	return cl::render::skiaRenderToSvg(
 		path.ToStdString().c_str(), width, height,
 		[canvas, &style, width, height](cl::render::Scene &scene) {
@@ -1989,7 +1962,7 @@ bool MainFrame::renderToPdfSkia(const wxString &path, int width, int height,
 #ifdef WITH_SKIA
 	if (currentCanvas == NULL) return false;
 	GUICanvas *canvas = currentCanvas;
-	cl::render::RenderStyle style = exportStyle(showGrid, noColor);
+	cl::render::RenderStyle style = cl::render::RenderStyle::forExport(showGrid, noColor);
 	return cl::render::skiaRenderToPdf(
 		path.ToStdString().c_str(), width, height,
 		[canvas, &style, width, height](cl::render::Scene &scene) {

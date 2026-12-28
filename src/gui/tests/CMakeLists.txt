@@ -260,6 +260,22 @@ endif()
 
 add_test(NAME crashissue_tests COMMAND test_crashissue)
 
+# What an exported image shows. Header only, free of wxWidgets and Skia.
+add_executable(test_renderstyle
+	"${CMAKE_CURRENT_SOURCE_DIR}/test_renderstyle.cpp"
+)
+target_include_directories(test_renderstyle PRIVATE
+	"${PROJECT_SOURCE_DIR}/include/gui"
+)
+target_link_libraries(test_renderstyle PRIVATE doctest::doctest)
+
+if(ENABLE_SANITIZERS AND NOT MSVC)
+	target_compile_options(test_renderstyle PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+	target_link_options(test_renderstyle PRIVATE -fsanitize=address,undefined)
+endif()
+
+add_test(NAME renderstyle_tests COMMAND test_renderstyle)
+
 # Loading and saving settings. The one test here that links the real wxWidgets,
 # since the config file is wx's.
 add_executable(test_settings

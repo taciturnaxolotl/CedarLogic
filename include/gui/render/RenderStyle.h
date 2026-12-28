@@ -108,6 +108,16 @@ struct RenderStyle {
 		s.titleBlock.enabled = true;
 		return s;
 	}
+
+	// An exported image or file. Selection is editing state, so it never shows.
+	static RenderStyle forExport(bool showGrid, bool noColor) {
+		RenderStyle s;
+		s.showGrid = showGrid;
+		s.showSelection = false;
+		s.showLiveState = !noColor;
+		s.colorOutput = !noColor;
+		return s;
+	}
 };
 
 }  // namespace render

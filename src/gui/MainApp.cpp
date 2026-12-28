@@ -104,7 +104,6 @@ MainApp::MainApp()
 {
     paletteDrag().showDragImage = false;
     mainframe = NULL;
-    renderMode().doingBitmapExport = false;
 #ifdef __WXGTK__
 	// On Linux with wayland, wxGTK doesn't position glCanvas frames correctly.
 	// This env var has to be set explicitly to instruct gtk to only use X11.
