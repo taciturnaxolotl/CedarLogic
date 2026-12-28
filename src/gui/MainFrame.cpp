@@ -22,6 +22,8 @@
 #include "ToolbarIcons.h"
 #include "GateLibrary.h"
 #include "guiWire.h"
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include "MainFrame.h"
 #include "AutosaveStore.h"
@@ -43,11 +45,20 @@
 #include "wx/button.h"
 #include "wx/bmpbndl.h"
 #include "wx/settings.h"
+#include "wx/display.h"
+#include "wx/scrolwin.h"
+#include "wx/dirdlg.h"
+#include "wx/log.h"
+#include "wx/stdpaths.h"
+#include "wx/utils.h"
 #include "wx/file.h"
 #include "CircuitParse.h"
 #include "migrate.hpp"   // cl::LoadResult, held across the validate/apply split
 #include "OscopeFrame.h"
 #include "SettingsDialog.h"
+#include "ExportPreview.h"
+#include "TitleBlockConfig.h"
+#include "TitleBlockDialog.h"
 #include "wx/docview.h"
 #include "commands.h"
 #include "../version.h"
@@ -108,6 +119,7 @@ BEGIN_EVENT_TABLE(MainFrame, wxFrame)
     EVT_MENU(View_Gridline, MainFrame::OnViewGridline)
     EVT_MENU(View_WireConn, MainFrame::OnViewWireConn)
     EVT_MENU(wxID_PREFERENCES, MainFrame::OnPreferences)
+    EVT_MENU(Edit_TitleBlock, MainFrame::OnTitleBlockSettings)
     
 	EVT_TOOL(Tool_Pause, MainFrame::OnPause)
 	EVT_TOOL(Tool_Step, MainFrame::OnStep)
@@ -219,6 +231,7 @@ MainFrame::MainFrame(const wxString& title, string cmdFilename)
 	editMenu->Append(wxID_COPY, "Copy\tCtrl+C", "Copy selection to clipboard");
 	editMenu->Append(wxID_PASTE, "Paste\tCtrl+V", "Paste selection from clipboard");
 	editMenu->AppendSeparator();
+	editMenu->Append(Edit_TitleBlock, "&Export Settings...", "Choose what exported images say and where they go");
 	// wxID_PREFERENCES, not an id of our own: that is what makes macOS lift this
 	// into the application menu as "Settings..." with its usual Cmd+, -- which
 	// is where a Mac user looks for it, rather than under View. Windows and GTK
@@ -921,6 +934,21 @@ void MainFrame::OnPreferences(wxCommandEvent& event) {
 	}
 }
 
+void MainFrame::OnTitleBlockSettings(wxCommandEvent& WXUNUSED(event)) { editTitleBlockSettings(this); }
+
+static wxString downloadsFolder() {
+	return wxStandardPaths::Get().GetUserDir(wxStandardPaths::Dir_Downloads);
+}
+
+bool MainFrame::editTitleBlockSettings(wxWindow* parent) {
+	TitleBlockDialog dialog(parent, appConfig().titleBlock, appConfig().exporting, downloadsFolder());
+	if (dialog.ShowModal() != wxID_OK) return false;
+	appConfig().titleBlock = dialog.getSettings();
+	appConfig().exporting = dialog.getExporting();
+	saveSettings();
+	return true;
+}
+
 // Cadence pump event (posted from simPumpThread). Runs the same work the two
 // wxTimers do, but arrives as a normal queued message so mouse/paint traffic
 // can't starve it. Gated on the timers actually running, so pause/resume and the
@@ -1231,23 +1259,275 @@ void MainFrame::OnPaste(wxCommandEvent& event) {
 	currentCanvas->pasteBlockFromClipboard();
 }
 
+// Open the folder an image went to, with the image picked out where the system can do that.
+static void showInFolder(const wxString& path) {
+#if defined(__WXMSW__)
+	wxExecute("explorer.exe /select,\"" + path + "\"", wxEXEC_ASYNC);
+#elif defined(__WXOSX__)
+	wxExecute("open -R \"" + path + "\"", wxEXEC_ASYNC);
+#else
+	wxLaunchDefaultApplication(wxFileName(path).GetPath());
+#endif
+}
+
+static bool copyToClipboard(const wxBitmap& bitmap) {
+	if (!wxTheClipboard->Open()) return false;
+	const bool copied = wxTheClipboard->SetData(new wxBitmapDataObject(bitmap));
+	wxTheClipboard->Flush();
+	wxTheClipboard->Close();
+	return copied;
+}
+
+// Write the page to `path`, in the format its extension names.
+bool MainFrame::saveImage(const wxString& path, const ImageOptions& options,
+                          const cl::render::TitleBlock& block) {
+	const wxString format = wxFileName(path).GetExt().Lower();
+	if (format == "svg") {
+		// Vector SVG through the Scene seam (Skia) -- the same renderer the canvas uses,
+		// so the export is faithful.
+		const GUICanvas::ExportSize size = currentCanvas->svgSize(block, options.lineWeight);
+		return renderToSvgSkia(path, size.width, size.height, options.grid, !options.color,
+		                       options.connections, size.strokeScale, block);
+	}
+	const wxBitmap bitmap = getBitmap(options, block);
+	wxLogNull quiet;   // the caller says what went wrong
+	return bitmap.SaveFile(path, format == "bmp" ? wxBITMAP_TYPE_BMP : wxBITMAP_TYPE_PNG);
+}
+
 void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	// Create unified export dialog with horizontal layout
 	wxDialog exportDialog(this, wxID_ANY, "Export as Image", wxDefaultPosition, wxDefaultSize);
 	wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
 
-	// Preview panel — sized dynamically on first render
-	const int previewMaxW = 560, previewMaxH = 220;
-	wxStaticBitmap* previewBitmap = new wxStaticBitmap(&exportDialog, wxID_ANY, wxNullBitmap,
-		wxDefaultPosition, wxDefaultSize);
-	mainSizer->Add(previewBitmap, 0, wxALL | wxALIGN_CENTER_HORIZONTAL, 15);
+	// Preview panel — sized dynamically on first render, by how much room there is.
+	const int previewMaxW = 560, previewMaxH = 340;
+	std::function<void()> lookCloser;   // once there is something to look at
+	ExportThumbnail* thumbnail = new ExportThumbnail(&exportDialog, [&lookCloser]() { lookCloser(); });
+	mainSizer->Add(thumbnail, 0, wxALL | wxALIGN_CENTER_HORIZONTAL, 15);
+
+	// The one thing to answer every time, so it stands apart and gets the focus: does it
+	// work, and if not, why?
+	using cl::render::TitleFieldId;
+	TitleBlockSettings& blockSettings = appConfig().titleBlock;
+	ExportSettings& exporting = appConfig().exporting;
+	wxStaticBoxSizer* aboutBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "About this circuit");
+	wxWindow* about = aboutBox->GetStaticBox();
+	about->SetFont(about->GetFont().Bold());
+	auto aboutLabel = [&](const wxString& text) {
+		wxStaticText* label = new wxStaticText(about, wxID_ANY, text);
+		label->SetFont(exportDialog.GetFont());
+		return label;
+	};
+	wxStaticText* statusLabel = aboutLabel("Status");
+	wxChoice* statusChoice = new wxChoice(about, wxID_ANY);
+	for (const char* choice : { "Choose...", "Working", "Not working", "Not tested" })   // as in CircuitStatus
+		statusChoice->Append(choice);
+	wxStaticText* notesLabel = aboutLabel("Notes");
+	wxTextCtrl* notesBox = new wxTextCtrl(about, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxTE_MULTILINE);
+	notesBox->SetMinSize(wxSize(-1, exportDialog.GetCharHeight() * 3));
+	for (wxWindow* control : { (wxWindow*)statusChoice, (wxWindow*)notesBox })
+		control->SetFont(exportDialog.GetFont());
+	wxBoxSizer* statusSizer = new wxBoxSizer(wxHORIZONTAL);
+	statusSizer->Add(statusLabel, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+	statusSizer->Add(statusChoice, 0, wxALIGN_CENTER_VERTICAL);
+	aboutBox->Add(statusSizer, 0, wxEXPAND | wxALL, 8);
+	aboutBox->Add(notesLabel, 0, wxLEFT | wxRIGHT, 8);
+	aboutBox->Add(notesBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
 	// Grid option
 	wxCheckBox* gridCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include grid lines");
-	gridCheck->SetValue(false);
-	mainSizer->Add(gridCheck, 0, wxLEFT | wxRIGHT, 15);
+	gridCheck->SetValue(exporting.grid);
+	wxCheckBox* connectionsCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include connection points");
+	connectionsCheck->SetValue(exporting.connections);
+	connectionsCheck->SetToolTip("The dots at the ends of wires. Where wires join, there is always a dot.");
 
-	// Horizontal sizer for output style and resolution side-by-side
+	// Title block option
+	wxCheckBox* titleBlockCheck = new wxCheckBox(&exportDialog, wxID_ANY, "Include title block");
+	titleBlockCheck->SetValue(blockSettings.include);
+	wxChoice* layoutChoice = new wxChoice(&exportDialog, wxID_ANY);
+	for (const cl::render::TitleBlockPlaceInfo& info : cl::render::titleBlockPlaces())
+		layoutChoice->Append(info.name);
+	wxButton* blockSettingsBtn = new wxButton(&exportDialog, wxID_ANY, "Settings...");
+	// Only the pages with something on them, and the one being looked at.
+	std::vector<GUICanvas*> pages;
+	for (GUICanvas* page : canvases)
+		if (page == currentCanvas || !page->getGateList()->empty() || !page->getWireList()->empty())
+			pages.push_back(page);
+	auto pageNumber = [this](GUICanvas* page) {
+		return (int)(std::find(canvases.begin(), canvases.end(), page) - canvases.begin()) + 1;
+	};
+	wxStaticText* pageLabel = new wxStaticText(&exportDialog, wxID_ANY, "Page");
+	wxChoice* pageChoice = new wxChoice(&exportDialog, wxID_ANY);
+	for (GUICanvas* page : pages) pageChoice->Append(wxString::Format("%d", pageNumber(page)));
+	pageChoice->SetSelection(std::find(pages.begin(), pages.end(), currentCanvas) - pages.begin());
+	wxBoxSizer* titleBlockSizer = new wxBoxSizer(wxHORIZONTAL);
+	titleBlockSizer->Add(titleBlockCheck, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+	titleBlockSizer->Add(layoutChoice, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 10);
+	titleBlockSizer->Add(blockSettingsBtn, 0, wxALIGN_CENTER_VERTICAL);
+	titleBlockSizer->AddStretchSpacer();
+	titleBlockSizer->Add(pageLabel, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 10);
+	titleBlockSizer->Add(pageChoice, 0, wxALIGN_CENTER_VERTICAL);
+	pageLabel->Show(pages.size() > 1);
+	pageChoice->Show(pages.size() > 1);
+	titleBlockSizer->AddStretchSpacer();
+	wxBoxSizer* includeSizer = new wxBoxSizer(wxVERTICAL);
+	includeSizer->Add(gridCheck);
+	includeSizer->Add(connectionsCheck, 0, wxTOP, 6);
+	titleBlockSizer->Add(includeSizer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 10);
+	mainSizer->Add(titleBlockSizer, 0, wxLEFT | wxRIGHT | wxEXPAND, 15);
+
+	// What the title block says about the circuit. Only fields turned on in the
+	// settings are asked for.
+	auto details = [this]() -> PageDetails& { return currentCanvas->pageDetails; };
+	// They scroll when there are more than the screen has room for.
+	wxScrolledWindow* detailsPanel = new wxScrolledWindow(&exportDialog, wxID_ANY, wxDefaultPosition,
+	                                                      wxDefaultSize, wxVSCROLL | wxTAB_TRAVERSAL);
+	detailsPanel->SetScrollRate(0, exportDialog.GetCharHeight());
+	auto textBox = [&exportDialog, detailsPanel](const wxString& value) {
+		wxTextCtrl* box = new wxTextCtrl(detailsPanel, wxID_ANY, value);
+		box->SetMinSize(wxSize(exportDialog.GetCharWidth() * 24, -1));
+		return box;
+	};
+	wxTextCtrl* authorBox = textBox("");
+
+	// Filled in by the app, but open to correction. A correction is for this export
+	// only: kept any longer, an old date or file name could end up on a new image.
+	std::map<TitleFieldId, wxTextCtrl*> automaticBoxes;
+	for (TitleFieldId id : { TitleFieldId::FileName, TitleFieldId::Page, TitleFieldId::Date,
+	                         TitleFieldId::AppVersion, TitleFieldId::FileFormat })
+		automaticBoxes[id] = textBox(automaticTitleValue(id));
+	automaticBoxes[TitleFieldId::FileName]->SetHint("Not saved yet");
+	automaticBoxes[TitleFieldId::FileFormat]->SetHint("Not saved yet");
+	wxBitmapButton* nowBtn = new wxBitmapButton(detailsPanel, wxID_ANY,
+		cl::toolbarIcon(&exportDialog, "clock", 14, "clock", wxSize(16, 16)));
+	nowBtn->SetToolTip("Use the current date and time");
+	nowBtn->SetName("Use the current date and time");   // for screen readers
+
+	struct Detail {
+		TitleFieldId id;
+		wxWindow* control;
+		wxWindow* button;   // beside the control, if any
+		wxStaticText* label;
+		int customId;       // which custom field, if it is one
+	};
+	std::vector<Detail> detailRows = {
+		{ TitleFieldId::Author, authorBox, nullptr, nullptr, 0 },
+	};
+	for (const auto& box : automaticBoxes)
+		detailRows.push_back({ box.first, box.second,
+		                       box.first == TitleFieldId::Date ? nowBtn : nullptr, nullptr, 0 });
+	for (Detail& row : detailRows)
+		row.label = new wxStaticText(detailsPanel, wxID_ANY, cl::render::titleFieldInfo(row.id).name);
+	wxFlexGridSizer* detailsGrid = new wxFlexGridSizer(4, 6, 10);
+	detailsGrid->AddGrowableCol(1, 1);
+	detailsGrid->AddGrowableCol(3, 1);
+	detailsPanel->SetSizer(detailsGrid);
+	mainSizer->Add(detailsPanel, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 15);
+	mainSizer->Add(aboutBox, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 15);
+	about->MoveAfterInTabOrder(detailsPanel);   // the Tab key goes in the order they are seen
+
+	auto findCustom = [&blockSettings](int id) -> CustomTitleField* {
+		for (CustomTitleField& field : blockSettings.custom)
+			if (field.id == id) return &field;
+		return nullptr;   // deleted while this dialog was open
+	};
+
+	// Show the settings as they are now, and ask only for what the block will use.
+	auto showSettings = [&]() {
+		for (const CustomTitleField& field : blockSettings.custom) {
+			auto row = std::find_if(detailRows.begin(), detailRows.end(),
+				[&field](const Detail& r) { return r.customId == field.id; });
+			if (row == detailRows.end()) {
+				wxTextCtrl* box = textBox("");
+				detailRows.push_back({ TitleFieldId::Custom, box, nullptr,
+				                       new wxStaticText(detailsPanel, wxID_ANY, ""), field.id });
+				row = detailRows.end() - 1;
+			}
+			row->label->SetLabelText(wxString::FromUTF8(field.name));
+			const auto own = details().custom.find(field.id);
+			static_cast<wxTextCtrl*>(row->control)->ChangeValue(
+				field.perPage && own != details().custom.end() ? own->second
+				                                             : wxString::FromUTF8(field.value));
+		}
+		authorBox->ChangeValue(wxString::FromUTF8(blockSettings.author));
+		statusChoice->SetSelection((int)details().status);
+		notesBox->ChangeValue(details().notes);
+		layoutChoice->SetSelection((int)blockSettings.place);
+		layoutChoice->Enable(blockSettings.include);
+	};
+	auto arrangeDetails = [&]() {
+		detailsGrid->Clear(false);
+		// In the user's order. A row whose attribute was deleted sorts last, to be hidden.
+		const std::vector<TitleBlockSettings::FieldRef> order = blockSettings.orderedFields();
+		auto position = [&order](const Detail& row) {
+			return std::find(order.begin(), order.end(),
+			                 TitleBlockSettings::FieldRef{ row.id, row.customId });
+		};
+		std::stable_sort(detailRows.begin(), detailRows.end(),
+			[&position](const Detail& a, const Detail& b) { return position(a) < position(b); });
+		wxWindow* previous = nullptr;   // the Tab key follows the same order
+		for (const Detail& row : detailRows) {
+			if (previous) row.control->MoveAfterInTabOrder(previous);
+			previous = row.control;
+			if (row.button) {
+				row.button->MoveAfterInTabOrder(previous);
+				previous = row.button;
+			}
+			bool wanted = blockSettings.include;
+			if (row.customId) {
+				const CustomTitleField* field = findCustom(row.customId);
+				wanted = wanted && field && field->shown;
+			} else {
+				wanted = wanted && blockSettings.isShown(row.id) &&
+					(row.id != TitleFieldId::Page || canvases.size() > 1);
+			}
+			row.label->Show(wanted);
+			row.control->Show(wanted);
+			if (row.button) row.button->Show(wanted);
+			if (!wanted) continue;
+			wxBoxSizer* cell = new wxBoxSizer(wxHORIZONTAL);
+			cell->Add(row.control, 1, wxALIGN_CENTER_VERTICAL);
+			if (row.button) cell->Add(row.button, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 4);
+			detailsGrid->Add(row.label, 0, wxALIGN_CENTER_VERTICAL);
+			detailsGrid->Add(cell, 1, wxEXPAND);
+		}
+		// The box is there for whatever is left in it.
+		const bool wantStatus = blockSettings.include && blockSettings.isShown(TitleFieldId::Status);
+		const bool wantNotes = blockSettings.include && blockSettings.isShown(TitleFieldId::Notes);
+		notesLabel->SetLabel(details().status == CircuitStatus::NotWorking ? "Notes: what doesn't work, and why?"
+		                   : details().status == CircuitStatus::NotTested ? "Notes: why wasn't it tested?"
+		                   : "Notes");
+		mainSizer->Show(aboutBox, wantStatus || wantNotes, true);
+		statusLabel->Show(wantStatus);
+		statusChoice->Show(wantStatus);
+		notesLabel->Show(wantNotes);
+		notesBox->Show(wantNotes);
+	};
+	showSettings();
+	arrangeDetails();
+
+	// Keep what is typed as it is typed: `typed` for this export, the rest for next
+	// time too.
+	std::map<TitleFieldId, wxString> typed;
+	auto storeDetails = [&]() {
+		for (const auto& box : automaticBoxes) typed[box.first] = box.second->GetValue();
+		blockSettings.include = titleBlockCheck->GetValue();
+		blockSettings.place = cl::render::titleBlockPlaces()[layoutChoice->GetSelection()].place;
+		blockSettings.author = authorBox->GetValue().utf8_string();
+		details().status = (CircuitStatus)statusChoice->GetSelection();
+		details().notes = notesBox->GetValue();
+		for (const Detail& row : detailRows) {
+			CustomTitleField* field = row.customId ? findCustom(row.customId) : nullptr;
+			if (!field) continue;
+			const wxString value = static_cast<wxTextCtrl*>(row.control)->GetValue();
+			if (!field->perPage) field->value = value.utf8_string();
+			else if (value != wxString::FromUTF8(field->value)) details().custom[field->id] = value;
+			else details().custom.erase(field->id);
+		}
+	};
+	storeDetails();   // the image shows the values in the boxes from the start
+
+	// The choices about the image itself, side by side
 	mainSizer->AddSpacer(10);
 	wxBoxSizer* optionsSizer = new wxBoxSizer(wxHORIZONTAL);
 
@@ -1255,10 +1535,30 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	wxStaticBoxSizer* styleBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "Output style");
 	wxRadioButton* colorRadio = new wxRadioButton(&exportDialog, wxID_ANY, "Color", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
 	wxRadioButton* bwRadio = new wxRadioButton(&exportDialog, wxID_ANY, "Black && White");
-	colorRadio->SetValue(true);
+	(exporting.color ? colorRadio : bwRadio)->SetValue(true);
 	styleBox->Add(colorRadio, 0, wxALL, 5);
 	styleBox->Add(bwRadio, 0, wxALL, 5);
 	optionsSizer->Add(styleBox, 1, wxRIGHT | wxEXPAND, 10);
+
+	wxStaticBoxSizer* weightBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "Lines");
+	wxRadioButton* normalLines = new wxRadioButton(&exportDialog, wxID_ANY, "Normal", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
+	wxRadioButton* boldLines = new wxRadioButton(&exportDialog, wxID_ANY, "Bold");
+	(exporting.bold ? boldLines : normalLines)->SetValue(true);
+	weightBox->Add(normalLines, 0, wxALL, 5);
+	weightBox->Add(boldLines, 0, wxALL, 5);
+	optionsSizer->Add(weightBox, 1, wxLEFT | wxRIGHT | wxEXPAND, 10);
+
+	wxStaticBoxSizer* formatBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "Format");
+	const std::vector<wxString> formats = { "png", "svg", "bmp" };
+	std::vector<wxRadioButton*> formatRadios;
+	for (const wxString& format : formats) {
+		wxRadioButton* radio = new wxRadioButton(&exportDialog, wxID_ANY, format.Upper(), wxDefaultPosition,
+		                                         wxDefaultSize, formatRadios.empty() ? wxRB_GROUP : 0);
+		formatBox->Add(radio, 0, wxALL, 5);
+		formatRadios.push_back(radio);
+		if (format == wxString(exporting.format)) radio->SetValue(true);
+	}
+	optionsSizer->Add(formatBox, 1, wxLEFT | wxRIGHT | wxEXPAND, 10);
 
 	// Resolution box with better spacing
 	wxStaticBoxSizer* resBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "Resolution");
@@ -1268,140 +1568,401 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 	wxRadioButton* screen2x = new wxRadioButton(&exportDialog, wxID_ANY, L"Screen (2\u00d7)", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
 	wxRadioButton* print4x = new wxRadioButton(&exportDialog, wxID_ANY, L"Print (4\u00d7)");
 	wxRadioButton* high6x = new wxRadioButton(&exportDialog, wxID_ANY, L"High Quality (6\u00d7)");
-	print4x->SetValue(true); // Default to Print
+	(exporting.resolution == 2 ? screen2x : exporting.resolution == 6 ? high6x : print4x)->SetValue(true);
 	resBox->Add(screen2x, 0, wxALL, 5);
 	resBox->Add(print4x, 0, wxALL, 5);
 	resBox->Add(high6x, 0, wxALL, 5);
-	optionsSizer->Add(resBox, 1, wxLEFT | wxRIGHT | wxEXPAND, 10);
-
-	wxStaticBoxSizer* weightBox = new wxStaticBoxSizer(wxVERTICAL, &exportDialog, "Lines");
-	wxRadioButton* normalLines = new wxRadioButton(&exportDialog, wxID_ANY, "Normal", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
-	wxRadioButton* boldLines = new wxRadioButton(&exportDialog, wxID_ANY, "Bold");
-	normalLines->SetValue(true);
-	weightBox->Add(normalLines, 0, wxALL, 5);
-	weightBox->Add(boldLines, 0, wxALL, 5);
-	optionsSizer->Add(weightBox, 1, wxLEFT | wxEXPAND, 10);
+	optionsSizer->Add(resBox, 1, wxLEFT | wxEXPAND | wxRESERVE_SPACE_EVEN_IF_HIDDEN, 10);
+	// An SVG is made of shapes, not pixels, so it has no resolution to choose.
+	auto showResolution = [&]() {
+		optionsSizer->Show(resBox, exporting.format != "svg", true);
+		exportDialog.Layout();
+	};
+	showResolution();
 	auto lineWeight = [boldLines]() { return boldLines->GetValue() ? 2.5f : 1.0f; };
 
 	mainSizer->Add(optionsSizer, 0, wxLEFT | wxRIGHT | wxEXPAND, 15);
 
+	wxStaticText* whereText = new wxStaticText(&exportDialog, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+	                                           wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_MIDDLE);
+	whereText->SetMinSize(wxSize(1, -1));   // a long folder must not widen the dialog
+	mainSizer->Add(whereText, 0, wxLEFT | wxRIGHT | wxTOP | wxEXPAND, 15);
+
 	// Buttons with proper spacing and styling
-	mainSizer->AddSpacer(25);
+	mainSizer->AddSpacer(15);
 	wxBoxSizer* buttonSizer = new wxBoxSizer(wxHORIZONTAL);
-
-	wxButton* saveBtn = new wxButton(&exportDialog, wxID_OK, "Export to File...");
-	wxButton* copyBtn = new wxButton(&exportDialog, wxID_APPLY, "Copy to Clipboard");
-	wxButton* cancelBtn = new wxButton(&exportDialog, wxID_CANCEL, "Cancel");
-
-	copyBtn->Bind(wxEVT_BUTTON, [&exportDialog](wxCommandEvent&) {
-		exportDialog.EndModal(wxID_APPLY);
-	});
-
-	saveBtn->SetDefault(); // Make it blue (default button)
-
-	buttonSizer->Add(0, 0, 1); // Stretchable space
-	buttonSizer->Add(saveBtn, 0, wxRIGHT, 10);
-	buttonSizer->Add(copyBtn, 0, wxRIGHT, 10);
-	buttonSizer->Add(cancelBtn, 0, 0, 0);
-	buttonSizer->Add(0, 0, 1); // Stretchable space
-
-	mainSizer->Add(buttonSizer, 0, wxLEFT | wxRIGHT | wxBOTTOM | wxEXPAND, 20);
+	buttonSizer->AddStretchSpacer();
+	auto addButton = [&](int id, const wxString& label, const wxString& tip) {
+		wxButton* button = new wxButton(&exportDialog, id, label);
+		button->SetToolTip(tip);
+		buttonSizer->Add(button, 0, wxLEFT | wxRIGHT, 5);
+		return button;
+	};
+	wxButton* exportBtn = addButton(wxID_OK, "Export", "Save the image and copy it to the clipboard");
+	wxButton* allBtn = addButton(wxID_ANY, "Export All Pages", "Save an image of every page that has something on it");
+	wxButton* saveAsBtn = addButton(wxID_ANY, "Save As...", "Choose the name and the folder, and copy the image too");
+	wxButton* copyBtn = addButton(wxID_ANY, "Copy Only", "Copy the image to the clipboard without saving it");
+	addButton(wxID_CANCEL, "Cancel", "");
+	allBtn->Show(pages.size() > 1);
+	exportBtn->SetDefault(); // Make it blue (default button)
+	buttonSizer->AddStretchSpacer();
+	mainSizer->Add(buttonSizer, 0, wxLEFT | wxRIGHT | wxBOTTOM | wxEXPAND, 15);
 
 	exportDialog.SetSizer(mainSizer);
 
-	// Preview update helper — renders at full canvas resolution and downscales for crisp preview
-	double contentScaleFactor = exportDialog.GetContentScaleFactor();
+	// How far the details can shrink before they are no use.
+	auto fewestDetails = [&]() { return exportDialog.GetCharHeight() * 6; };
+	// Make the dialog as big as what is in it, but no taller than the screen: the
+	// details give up the difference.
+	auto fitToScreen = [&]() {
+		const wxRect screen = wxDisplay(this).GetClientArea();
+		wxSize room = detailsGrid->CalcMin();
+		detailsPanel->SetMinSize(room);
+		const int tooTall = exportDialog.ClientToWindowSize(mainSizer->CalcMin()).y - screen.height;
+		if (tooTall > 0) {
+			room.x += wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, &exportDialog);
+			room.y = std::min(room.y, std::max(room.y - tooTall, fewestDetails()));
+			detailsPanel->SetMinSize(room);
+		}
+		detailsPanel->FitInside();
+		exportDialog.Fit();
+		exportDialog.Layout();   // the preview's shape can change while the dialog's does not
+		const wxRect at = exportDialog.GetRect();
+		if (at.GetBottom() > screen.GetBottom())   // grown past the edge
+			exportDialog.Move(at.x, std::max(screen.y, screen.GetBottom() - at.height + 1));
+	};
+
+	auto resolution = [=]() { return screen2x->GetValue() ? 2 : (print4x->GetValue() ? 4 : 6); };
+	auto readOptions = [&]() {
+		for (size_t i = 0; i < formats.size(); i++)
+			if (formatRadios[i]->GetValue()) exporting.format = formats[i].ToStdString();
+		exporting.grid = gridCheck->GetValue();
+		exporting.connections = connectionsCheck->GetValue();
+		exporting.color = colorRadio->GetValue();
+		exporting.bold = boldLines->GetValue();
+		exporting.resolution = resolution();
+		return ImageOptions{ exporting.grid, exporting.connections, exporting.color, exporting.resolution, lineWeight() };
+	};
+
 	auto updatePreview = [&]() {
-		bool showGrid = gridCheck->GetValue();
-		bool noColor = bwRadio->GetValue();
+		// What the rest of the dialog leaves of the screen.
+		thumbnail->SetMinSize(wxSize(0, 0));
+		const wxSize allDetails = detailsGrid->CalcMin();
+		detailsPanel->SetMinSize(allDetails);
+		detailsPanel->Show(allDetails.y > 0);
+		const int room = wxDisplay(this).GetClientArea().height -
+			exportDialog.ClientToWindowSize(mainSizer->CalcMin()).y;
+		// Below 220 the details start to scroll instead, and once they cannot shrink any
+		// more, it is the preview's turn again.
+		const int scrolling = allDetails.y - std::min(allDetails.y, fewestDetails());
+		const int height = std::max(120, std::min(std::max(room, std::min(room + scrolling, 220)), previewMaxH));
 
-		// Render at native canvas size (1:1 with what the user sees)
-		wxBitmap bmp = getBitmap(showGrid, noColor, 1, lineWeight());
-		wxImage img = bmp.ConvertToImage();
+		const double contentScaleFactor = exportDialog.GetContentScaleFactor();   // 2 on a Retina display
+		ImageOptions options = readOptions();
+		options.resolution = 1;
+		wxBitmap picture = getBitmap(options, makeTitleBlock(typed), wxSize(previewMaxW, height) * contentScaleFactor);
+		picture.SetScaleFactor(contentScaleFactor);
+		thumbnail->setBitmap(picture);
+		thumbnail->SetMinSize(wxSize((int)std::ceil(picture.GetWidth() / contentScaleFactor),
+		                             (int)std::ceil(picture.GetHeight() / contentScaleFactor)));
+		fitToScreen();
+	};
 
-		// Compute logical thumbnail size preserving aspect ratio
-		int srcW = img.GetWidth(), srcH = img.GetHeight();
-		double scale = std::min((double)previewMaxW / srcW, (double)previewMaxH / srcH);
-		if (scale > 1.0) scale = 1.0;
-		int logicalW = std::max(1, (int)(srcW * scale));
-		int logicalH = std::max(1, (int)(srcH * scale));
-
-		// Scale to Retina physical pixels for sharp rendering
-		int physW = (int)(logicalW * contentScaleFactor);
-		int physH = (int)(logicalH * contentScaleFactor);
-		img.Rescale(physW, physH, wxIMAGE_QUALITY_HIGH);
-
-		// Create a Retina-aware bitmap at the logical size
-		wxBitmap retinaThumb(img);
-		retinaThumb.SetScaleFactor(contentScaleFactor);
-
-		previewBitmap->SetBitmap(retinaThumb);
-		previewBitmap->SetMinSize(wxSize(logicalW, logicalH));
-		exportDialog.GetSizer()->Layout();
+	// What an image of this page will be called, without the number a second one gets.
+	auto nameOf = [&](GUICanvas* page) {
+		const wxString title = typed[TitleFieldId::FileName].empty() ? wxFileName(openedFilename).GetFullName()
+		                                                             : typed[TitleFieldId::FileName];
+		const std::string author = blockSettings.isShown(TitleFieldId::Author) ? blockSettings.author : "";
+		return exportName(title.utf8_string(), author, pages.size() > 1 ? pageNumber(page) : 0);
+	};
+	auto unusedPath = [&](const wxString& folder, GUICanvas* page) {
+		auto pathOf = [&](const std::string& name) {
+			return wxFileName(folder, wxString::FromUTF8(name) + "." + exporting.format).GetFullPath();
+		};
+		return pathOf(unusedName(nameOf(page), [&](const std::string& name) { return wxFileExists(pathOf(name)); }));
+	};
+	auto usualFolder = [&]() {
+		return exporting.folder.empty() ? downloadsFolder() : wxString::FromUTF8(exporting.folder);
+	};
+	auto showWhere = [&]() {
+		exportBtn->SetLabel(exporting.askWhere ? "Export..." : "Export");
+		saveAsBtn->Show(!exporting.askWhere);   // it would be the same
+		const wxFileName file(unusedPath(usualFolder(), currentCanvas));
+		whereText->SetLabelText(exporting.askWhere ? wxString("You will be asked where to save it.")
+			: "Saves as " + file.GetFullName() + " in " + wxFileName::DirName(usualFolder()).GetPath());
+	};
+	// The very image that would be exported, at its full size.
+	lookCloser = [&]() {
+		ExportPicture picture;
+		{
+			wxBusyCursor wait;
+			const ImageOptions options = readOptions();
+			picture = exportPicture(exporting.format, options, makeTitleBlock(typed));
+		}
+		ExportViewer(&exportDialog, picture, wxString(exporting.format).Upper()).ShowModal();
 	};
 
 	// Bind option changes to refresh preview
-	auto onOptionChange = [&](wxCommandEvent&) { updatePreview(); };
+	auto onOptionChange = [&](wxCommandEvent&) {
+		readOptions();
+		showResolution();
+		showWhere();
+		updatePreview();
+	};
 	gridCheck->Bind(wxEVT_CHECKBOX, onOptionChange);
+	connectionsCheck->Bind(wxEVT_CHECKBOX, onOptionChange);
+	auto onBlockChange = [&](wxCommandEvent&) {
+		storeDetails();
+		layoutChoice->Enable(blockSettings.include);
+		arrangeDetails();
+		showWhere();
+		updatePreview();
+	};
+	titleBlockCheck->Bind(wxEVT_CHECKBOX, onBlockChange);
+	for (wxChoice* choice : { layoutChoice, statusChoice })
+		choice->Bind(wxEVT_CHOICE, onBlockChange);
+	blockSettingsBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		if (!editTitleBlockSettings(&exportDialog)) return;
+		showSettings();
+		arrangeDetails();
+		showWhere();
+		updatePreview();
+	});
+	// Look at another page, whose status and notes are its own.
+	auto showPage = [&](GUICanvas* page) {
+		canvasBook->SetSelection(pageNumber(page) - 1);   // makes it currentCanvas
+		pageChoice->SetSelection(std::find(pages.begin(), pages.end(), page) - pages.begin());
+		automaticBoxes[TitleFieldId::Page]->ChangeValue(automaticTitleValue(TitleFieldId::Page));
+		showSettings();
+		storeDetails();
+		arrangeDetails();
+		showWhere();
+		updatePreview();
+	};
+	pageChoice->Bind(wxEVT_CHOICE, [&](wxCommandEvent&) {
+		showPage(pages[pageChoice->GetSelection()]);
+		pageChoice->SetFocus();
+	});
+
+	// Redraw once typing pauses: a big circuit is too slow to redraw at every key.
+	wxTimer previewTimer;
+	previewTimer.Bind(wxEVT_TIMER, [&](wxTimerEvent&) {
+		showWhere();
+		updatePreview();
+	});
+	auto onDetailChange = [&](wxCommandEvent&) {
+		storeDetails();
+		previewTimer.StartOnce(300);
+	};
+	// Bound to the dialog, which hears every text box, custom ones added later included.
+	exportDialog.Bind(wxEVT_TEXT, onDetailChange);
+	nowBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		automaticBoxes[TitleFieldId::Date]->SetValue(automaticTitleValue(TitleFieldId::Date));
+	});
 	colorRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	bwRadio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	normalLines->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 	boldLines->Bind(wxEVT_RADIOBUTTON, onOptionChange);
+	for (wxRadioButton* radio : { screen2x, print4x, high6x }) radio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
+	for (wxRadioButton* radio : formatRadios) radio->Bind(wxEVT_RADIOBUTTON, onOptionChange);
 
-	// Generate initial preview and size dialog to fit
-	updatePreview();
-	exportDialog.Fit();
-	exportDialog.Centre();
+	auto blockFor = [&](GUICanvas* page) {
+		std::map<TitleFieldId, wxString> values = typed;
+		// The page number in the box is the current page's. The others fill in their own.
+		if (page != currentCanvas && !values[TitleFieldId::Page].empty()) values.erase(TitleFieldId::Page);
+		GUICanvas* const shown = currentCanvas;
+		currentCanvas = page;
+		const cl::render::TitleBlock block = makeTitleBlock(values);
+		currentCanvas = shown;
+		return block;
+	};
 
-	int result = exportDialog.ShowModal();
-	if (result == wxID_CANCEL) return;
-
-	// Get user choices
-	bool showGrid = gridCheck->GetValue();
-	bool useNoColor = bwRadio->GetValue();
-	int multiplier = screen2x->GetValue() ? 2 : (print4x->GetValue() ? 4 : 6);
-
-	// Generate bitmap
-	wxBitmap bitmap = getBitmap(showGrid, useNoColor, multiplier, lineWeight());
-
-	// Handle action
-	if (result == wxID_APPLY) {
-		// Copy to clipboard
-		if (wxTheClipboard->Open()) {
-			wxTheClipboard->SetData(new wxBitmapDataObject(bitmap));
-			wxTheClipboard->Flush();
-			wxTheClipboard->Close();
-		}
-	} else if (result == wxID_OK) {
-		// Save to file
-		wxString caption = "Export Circuit";
-		wxString wildcard = "SVG (*.svg)|*.svg|PNG (*.png)|*.png|Bitmap (*.bmp)|*.bmp";
-		wxFileDialog saveDialog(this, caption, wxEmptyString, "", wildcard, wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-		saveDialog.SetDirectory(lastDirectory);
-
-		if (saveDialog.ShowModal() == wxID_OK) {
-			wxString path = saveDialog.GetPath();
-			wxString ext = path.SubString(path.find_last_of(".") + 1, path.length());
-
-			if (ext == "svg") {
-				// Vector SVG through the Scene seam (Skia) -- the same renderer
-				// the canvas uses, so the export is faithful. The page is the
-				// canvas size x the chosen multiplier; SVG stays crisp anyway.
-				wxSize sz = currentCanvas->GetClientSize();
-				bool success = renderToSvgSkia(path, sz.GetWidth() * multiplier,
-				                               sz.GetHeight() * multiplier,
-				                               showGrid, useNoColor, multiplier * lineWeight());
-				if (!success) {
-					wxMessageBox("Failed to export SVG file.", "Export Error", wxOK | wxICON_ERROR);
+	// Say what is missing from the title blocks, if the user wants to know. False to go back.
+	auto confirmMissing = [&](const std::vector<GUICanvas*>& chosen) {
+		wxString list;
+		GUICanvas* firstPage = nullptr;
+		TitleFieldId first = TitleFieldId::Author;
+		for (GUICanvas* page : chosen) {
+			const CircuitStatus status = page->pageDetails.status;
+			const bool explain = status == CircuitStatus::NotWorking || status == CircuitStatus::NotTested;
+			for (TitleFieldId id : missingDetails(blockFor(page), explain, exporting)) {
+				const bool everyPage = id == TitleFieldId::Author;   // so say it once
+				if (everyPage && page != chosen.front()) continue;
+				if (!firstPage) {
+					firstPage = page;
+					first = id;
 				}
-			} else {
-				// Export as bitmap (PNG default; BMP when explicitly chosen).
-				wxBitmapType fileType = (ext == "bmp") ? wxBITMAP_TYPE_BMP
-				                                       : wxBITMAP_TYPE_PNG;
-				bitmap.SaveFile(path, fileType);
+				list += L"\n\u2022  ";
+				if (chosen.size() > 1 && !everyPage) list += wxString::Format("Page %d: ", pageNumber(page));
+				list += id == TitleFieldId::Author ? "There is no author."
+				      : id == TitleFieldId::Status ? "No status has been chosen. Does it work?"
+				      : status == CircuitStatus::NotWorking ? "It isn't working, but no note says why."
+				                                            : "It isn't tested, but no note says why.";
 			}
 		}
+		if (list.empty()) return true;
+		wxMessageDialog ask(&exportDialog, "Something is missing:\n" + list, "Before You Export",
+		                    wxOK | wxCANCEL | wxCANCEL_DEFAULT | wxICON_WARNING);
+		ask.SetOKCancelLabels("Export Anyway", "Go Back");
+		if (ask.ShowModal() == wxID_OK) return true;
+		if (firstPage != currentCanvas) showPage(firstPage);
+		(first == TitleFieldId::Author ? (wxWindow*)authorBox : first == TitleFieldId::Status
+			? (wxWindow*)statusChoice : (wxWindow*)notesBox)->SetFocus();
+		return false;
+	};
+
+	wxString savedPath;   // of the first one
+	int savedCount = 0;
+	bool copied = false;
+	auto finish = [&](const std::vector<GUICanvas*>& chosen, const std::vector<wxString>& paths, bool copy) {
+		const ImageOptions options = readOptions();
+		saveSettings();
+		wxBusyCursor wait;
+		GUICanvas* const shown = currentCanvas;
+		wxString failed;
+		for (size_t i = 0; i < paths.size() && failed.empty(); i++) {
+			const cl::render::TitleBlock block = blockFor(chosen[i]);
+			currentCanvas = chosen[i];
+			if (saveImage(paths[i], options, block)) {
+				if (savedCount++ == 0) savedPath = paths[i];
+			} else {
+				failed = paths[i];
+			}
+			currentCanvas = shown;
+		}
+		if (!failed.empty()) {
+			wxMessageBox("Could not save the image as\n" + failed + "\n\nCheck that the folder can be written to, or "
+			             "choose another one.", "Export Error", wxOK | wxICON_ERROR, &exportDialog);
+			if (savedCount == 0) return;   // still open, to try again
+		}
+		if (copy) copied = copyToClipboard(getBitmap(options, makeTitleBlock(typed)));
+		exportDialog.EndModal(wxID_OK);
+	};
+
+	const std::vector<wxString> formatNames = { "PNG image", "SVG drawing", "Bitmap" };
+	auto askedFolder = [&]() {
+		const wxString last = wxString::FromUTF8(exporting.askedFolder);
+		return !last.empty() && wxDirExists(last) ? last : usualFolder();
+	};
+	auto saveAs = [&]() {
+		wxString filter;
+		int chosenFormat = 0;
+		for (size_t i = 0; i < formats.size(); i++) {
+			filter += (i ? "|" : "") + formatNames[i] + " (*." + formats[i] + ")|*." + formats[i];
+			if (formats[i] == wxString(exporting.format)) chosenFormat = (int)i;
+		}
+		const wxFileName suggested(unusedPath(askedFolder(), currentCanvas));
+		wxFileDialog ask(&exportDialog, "Export Circuit", suggested.GetPath(), suggested.GetFullName(), filter,
+		                 wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+		ask.SetFilterIndex(chosenFormat);
+		if (ask.ShowModal() != wxID_OK) return;
+		wxFileName file(ask.GetPath());
+		// The name decides the format, unless it says nothing about it, or still has the
+		// ending it was offered with after another format was picked from the list.
+		const wxString picked = formats[std::max(0, ask.GetFilterIndex())];
+		const bool known = std::find(formats.begin(), formats.end(), file.GetExt().Lower()) != formats.end();
+		if (!known || (picked != formats[chosenFormat] && file.GetExt() == formats[chosenFormat])) {
+			const wxString name = known ? file.GetName() : file.GetFullName();
+			auto pathOf = [&](const std::string& n) {
+				return wxFileName(file.GetPath(), wxString::FromUTF8(n) + "." + picked).GetFullPath();
+			};
+			// Nobody has been asked about replacing a file of this name.
+			file = wxFileName(pathOf(unusedName(name.utf8_string(),
+				[&](const std::string& n) { return wxFileExists(pathOf(n)); })));
+		}
+		exporting.askedFolder = file.GetPath().utf8_string();
+		finish({ currentCanvas }, { file.GetFullPath() }, true);
+	};
+
+	auto start = [&](const std::vector<GUICanvas*>& chosen, const std::function<void()>& go) {
+		previewTimer.Stop();
+		storeDetails();
+		readOptions();
+		if (confirmMissing(chosen)) go();
+	};
+	// The usual folder, made if it is not there yet. Blank if that cannot be done.
+	auto readyFolder = [&]() {
+		const wxString folder = usualFolder();
+		wxLogNull quiet;
+		return wxFileName::Mkdir(folder, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL) ? folder : wxString();
+	};
+	exportBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		start({ currentCanvas }, [&]() {
+			const wxString folder = exporting.askWhere ? wxString() : readyFolder();
+			if (folder.empty()) saveAs();
+			else finish({ currentCanvas }, { unusedPath(folder, currentCanvas) }, true);
+		});
+	});
+	saveAsBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { start({ currentCanvas }, saveAs); });
+	copyBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		start({ currentCanvas }, [&]() { finish({ currentCanvas }, {}, true); });
+	});
+	allBtn->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+		std::vector<GUICanvas*> drawn;   // the current page may be blank
+		for (GUICanvas* page : pages)
+			if (!page->getGateList()->empty() || !page->getWireList()->empty()) drawn.push_back(page);
+		start(drawn, [&]() {
+			wxString folder = exporting.askWhere ? wxString() : readyFolder();
+			if (folder.empty()) {
+				wxDirDialog ask(&exportDialog, "Save the images in", askedFolder());
+				if (ask.ShowModal() != wxID_OK) return;
+				folder = ask.GetPath();
+				exporting.askedFolder = folder.utf8_string();
+			}
+			std::vector<wxString> paths;
+			for (GUICanvas* page : drawn) paths.push_back(unusedPath(folder, page));
+			finish(drawn, paths, false);   // the clipboard only holds one
+		});
+	});
+	auto exportOnEnter = [&](wxWindow* control, bool withCtrl) {
+		control->Bind(wxEVT_KEY_DOWN, [exportBtn, withCtrl](wxKeyEvent& event) {
+			const bool enter = event.GetKeyCode() == WXK_RETURN || event.GetKeyCode() == WXK_NUMPAD_ENTER;
+			if (!enter || event.ControlDown() != withCtrl) {
+				event.Skip();
+				return;
+			}
+			wxCommandEvent press(wxEVT_BUTTON, exportBtn->GetId());
+			exportBtn->GetEventHandler()->AddPendingEvent(press);
+		});
+	};
+	exportOnEnter(notesBox, true);   // by itself, Enter makes a new line there
+#ifdef __WXGTK__
+	exportOnEnter(statusChoice, false);   // or it would open the list; elsewhere it exports anyway
+#endif
+
+	// Generate initial preview and size dialog to fit
+	showWhere();
+	updatePreview();
+	exportDialog.Centre();
+	// Once it is open: until then the dialog still chooses for itself what gets the focus.
+	bool opened = false;
+	exportDialog.Bind(wxEVT_ACTIVATE, [&](wxActivateEvent& event) {
+		event.Skip();
+		if (opened || !event.GetActive()) return;
+		opened = true;
+		exportDialog.CallAfter([&]() {
+			if (statusChoice->IsShown()) statusChoice->SetFocus();
+		});
+	});
+
+	GUICanvas* const startPage = currentCanvas;
+	const int result = exportDialog.ShowModal();
+	previewTimer.Stop();
+	if (currentCanvas != startPage) canvasBook->SetSelection(pageNumber(startPage) - 1);
+	if (result == wxID_CANCEL) return;
+
+	if (savedCount == 0) {
+		SetStatusText(copied ? "Image copied to the clipboard." : "The image could not be copied to the clipboard.");
+		return;
 	}
+	const wxFileName saved(savedPath);
+	wxString message = savedCount > 1
+		? wxString::Format("%d images were saved in\n%s", savedCount, saved.GetPath())
+		: saved.GetFullName() + "\nwas saved in " + saved.GetPath();
+	if (copied) message += "\n\nIt was also copied, ready to paste.";
+	wxMessageDialog done(this, message, "Exported", wxOK | wxCANCEL | wxCANCEL_DEFAULT | wxICON_INFORMATION);
+	done.SetOKCancelLabels("Open Folder", "Close");
+	if (done.ShowModal() == wxID_OK) showInFolder(savedPath);
 }
 
 void MainFrame::OnExportLegacy(wxCommandEvent& WXUNUSED(event)) { exportCopy("Export v1.x Compatible Circuit", 1); }
@@ -1419,30 +1980,105 @@ void MainFrame::OnCopyToClipboard(wxCommandEvent& event) {
 	OnExportBitmap(event);
 }
 
-wxBitmap MainFrame::getBitmap(bool withGrid, bool noColor, int multiplier, float lineWeight) {
+wxString MainFrame::automaticTitleValue(cl::render::TitleFieldId id) const {
+	using cl::render::TitleFieldId;
+	const bool saved = !openedFilename.empty();
+	switch (id) {
+		case TitleFieldId::FileName:
+			// The file's name without the ".cdl". Any other dot belongs to the name.
+			return wxFileName(openedFilename).GetExt().Lower() == "cdl" ? wxFileName(openedFilename).GetName()
+			                                                            : wxFileName(openedFilename).GetFullName();
+		case TitleFieldId::Page:
+			for (size_t i = 0; canvases.size() > 1 && i < canvases.size(); i++)
+				if (canvases[i] == currentCanvas)
+					return wxString::Format("%d of %d", (int)i + 1, (int)canvases.size());
+			return "";
+		case TitleFieldId::Date:
+			return wxDateTime::Now().Format("%Y-%m-%d %H:%M");
+		case TitleFieldId::AppVersion:
+			return VERSION_NUMBER();
+		case TitleFieldId::FileFormat:
+			return saved ? wxString::Format("CDL v%d", loadedFileFormat) : wxString();
+		default:
+			return "";
+	}
+}
+
+cl::render::TitleBlock MainFrame::makeTitleBlock(
+		const std::map<cl::render::TitleFieldId, wxString>& typed) const {
+	using cl::render::TitleFieldId;
+	const TitleBlockSettings& settings = appConfig().titleBlock;
+	const PageDetails& details = currentCanvas->pageDetails;
+
+	// Blank values are left out of the image, so "does not apply" is an empty string.
+	std::map<TitleFieldId, wxString> values;
+	values[TitleFieldId::Author] = wxString::FromUTF8(settings.author);
+	switch (details.status) {
+		case CircuitStatus::Unset:      break;
+		case CircuitStatus::Working:    values[TitleFieldId::Status] = "Working"; break;
+		case CircuitStatus::NotWorking: values[TitleFieldId::Status] = "Not working"; break;
+		case CircuitStatus::NotTested:  values[TitleFieldId::Status] = "Not tested"; break;
+	}
+	values[TitleFieldId::Notes] = details.notes;
+
+	cl::render::TitleBlock block;
+	block.enabled = settings.include;
+	block.place = settings.place;
+	auto trimmed = [](wxString value) { return value.Trim(true).Trim(false).utf8_string(); };
+	for (const TitleBlockSettings::FieldRef& ref : settings.orderedFields()) {
+		if (ref.customId) {
+			const CustomTitleField& field = *settings.findCustom(ref.customId);
+			if (!field.shown) continue;
+			const auto own = details.custom.find(field.id);
+			block.addCustom(field.name, trimmed(field.perPage && own != details.custom.end()
+			                                    ? own->second : wxString::FromUTF8(field.value)));
+			continue;
+		}
+		const auto replacement = typed.find(ref.id);
+		if (replacement != typed.end()) values[ref.id] = replacement->second;
+		else if (!values.count(ref.id)) values[ref.id] = automaticTitleValue(ref.id);
+		block.add(ref.id, trimmed(values[ref.id]));
+		block.setShown(ref.id, settings.isShown(ref.id));
+	}
+	return block;
+}
+
+wxBitmap MainFrame::getBitmap(const ImageOptions& options, const cl::render::TitleBlock& titleBlock,
+                              wxSize within) {
 	bool gridlineVisible = appConfig().appSettings.gridlineVisible;
-	appConfig().appSettings.gridlineVisible = withGrid;
+	appConfig().appSettings.gridlineVisible = options.grid;
 	renderMode().doingBitmapExport = true;
 
 	// Render through Skia into an offscreen raster surface. This replaces the old
 	// offscreen-GL readback: no second (unshared) GL context, and the same
 	// renderer as the screen, so an export matches what the canvas shows.
-	// noColor renders gates/wires as black line drawings, for printing.
-	wxSize imageSize = currentCanvas->GetClientSize();
-	const int w = imageSize.GetWidth() * multiplier;
-	const int h = imageSize.GetHeight() * multiplier;
+	// Without color, gates and wires are black line drawings, for printing.
+	GUICanvas *canvas = currentCanvas;
+	cl::render::RenderStyle style = options.color ? cl::render::RenderStyle::screen()
+	                                              : cl::render::RenderStyle::print();
+	style.showGrid = options.grid;
+	style.showConnections = options.connections;
+	// print() turns the title block on; the export dialog decides instead.
+	style.titleBlock = titleBlock;
+	style.showSelection = false;   // selection never belongs in an exported file
+	const GUICanvas::ExportSize size = canvas->exportSize(style, options.resolution, options.lineWeight);
+	int w = size.width, h = size.height;
+	float strokeScale = size.strokeScale;
+	if (within.x > 0 && within.y > 0) {
+		// Drawn at this size rather than shrunk to it afterwards, which would blur it.
+		const double fit = std::min((double)GetContentScaleFactor(),
+			std::min((double)within.x / w, (double)within.y / h));
+		w = std::max(1, (int)(w * fit));
+		h = std::max(1, (int)(h * fit));
+		strokeScale = std::max(1.0f, strokeScale * (float)fit);
+	}
 	wxImage circuitImage(w, h);
 	{
-		GUICanvas *canvas = currentCanvas;
-		cl::render::RenderStyle style = noColor ? cl::render::RenderStyle::print()
-		                                        : cl::render::RenderStyle::screen();
-		style.showGrid = withGrid;
 		if (!cl::render::skiaRenderToRGB(w, h,
 				[canvas, &style, w, h](cl::render::Scene &scene) {
 					canvas->renderToScene(scene, style, w, h);
 				},
-				// Lines are sized in pixels, so they grow with the image or an export at 4x draws them 4x thinner.
-				circuitImage.GetData(), multiplier * lineWeight)) {
+				circuitImage.GetData(), strokeScale)) {
 			circuitImage.Clear(0xFF);   // white, so a failure exports blank not garbage
 		}
 	}
@@ -1533,6 +2169,13 @@ void MainFrame::saveSettings() {
 	conf->Write("WireConnVisible", settings.wireConnVisible);
 	conf->Write("GridlineVisible", settings.gridlineVisible);
 	conf->Write("RightClickRotate", settings.rightClickRotate);
+
+	saveTitleBlockSettings(*conf, appConfig().titleBlock);
+	saveExportSettings(*conf, appConfig().exporting);
+
+	// To disk now. wx would do it while shutting down, but on Windows OnExit() ends
+	// the process before wx gets that far.
+	conf->Flush();
 }
 
 void MainFrame::ResumeExecution() {
@@ -1757,6 +2400,7 @@ bool MainFrame::renderToPngSkia(const wxString &path, int width, int height) {
 	// Draw through the engine-neutral Scene into a Skia raster surface. The
 	// callback keeps Skia headers out of this TU (see SkiaProbe.h).
 	cl::render::RenderStyle style = cl::render::RenderStyle::screen();
+	style.showConnections = appConfig().appSettings.wireConnVisible;
 	return cl::render::skiaRenderToPng(
 		path.ToStdString().c_str(), width, height,
 		[canvas, &style, width, height](cl::render::Scene &scene) {
@@ -1984,26 +2628,54 @@ static cl::render::RenderStyle exportStyle(bool showGrid, bool noColor) {
 	style.colorOutput = !noColor;
 	style.showLiveState = !noColor;
 	style.showGrid = showGrid;
+	style.showConnections = appConfig().appSettings.wireConnVisible;
 	style.showSelection = false;
 	return style;
 }
 #endif
 
 bool MainFrame::renderToSvgSkia(const wxString &path, int width, int height,
-                                bool showGrid, bool noColor, float strokeScale) {
+                                bool showGrid, bool noColor, bool showConnections, float strokeScale,
+                                const cl::render::TitleBlock& titleBlock) {
 #ifdef WITH_SKIA
 	if (currentCanvas == NULL) return false;
 	GUICanvas *canvas = currentCanvas;
 	cl::render::RenderStyle style = exportStyle(showGrid, noColor);
+	style.showConnections = showConnections;
+	style.titleBlock = titleBlock;
 	return cl::render::skiaRenderToSvg(
-		path.ToStdString().c_str(), width, height,
+		path.utf8_string().c_str(), width, height,   // Skia expects UTF-8, on Windows too
 		[canvas, &style, width, height](cl::render::Scene &scene) {
 			canvas->renderToScene(scene, style, width, height);
 		}, strokeScale);
 #else
 	(void)path; (void)width; (void)height; (void)showGrid; (void)noColor; (void)strokeScale;
+	(void)showConnections;
+	(void)titleBlock;
 	return false;
 #endif
+}
+
+ExportPicture MainFrame::exportPicture(const wxString& format, const ImageOptions& options,
+                                       const cl::render::TitleBlock& block) {
+	ExportPicture picture;
+#ifdef WITH_SKIA
+	if (format == "svg") {
+		GUICanvas* canvas = currentCanvas;
+		cl::render::RenderStyle style = exportStyle(options.grid, !options.color);
+		style.showConnections = options.connections;
+		style.titleBlock = block;
+		const GUICanvas::ExportSize size = canvas->svgSize(block, options.lineWeight);
+		picture.width = size.width;
+		picture.height = size.height;
+		picture.paint = cl::render::skiaRecord(size.width, size.height, [&](cl::render::Scene& scene) {
+			canvas->renderToScene(scene, style, size.width, size.height);
+		}, size.strokeScale);
+		return picture;
+	}
+#endif
+	picture.pixels = getBitmap(options, block).ConvertToImage();
+	return picture;
 }
 
 bool MainFrame::renderToPdfSkia(const wxString &path, int width, int height,

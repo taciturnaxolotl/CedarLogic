@@ -370,6 +370,17 @@ void guiGate::insertLine( float x1, float y1, float x2, float y2, int labelGroup
 }
 
 
+klsBBox guiGate::getWorldDrawBBox( void ) {
+	klsBBox model = getModelDrawBBox();
+	klsBBox world;
+	if (model.empty()) return world;
+	world.addPoint( modelToWorld( model.getTopLeft() ) );
+	world.addPoint( modelToWorld( model.getTopRight() ) );
+	world.addPoint( modelToWorld( model.getBottomLeft() ) );
+	world.addPoint( modelToWorld( model.getBottomRight() ) );
+	return world;
+}
+
 // Recalculate the bounding box, based on the lines that are included already:
 void guiGate::calcBBox( void ) {
 	// The hit box is the gate's BODY only -- labels (pin names, digit grids, tick

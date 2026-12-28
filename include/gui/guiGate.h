@@ -249,6 +249,9 @@ public:
 	// instead so it tracks the visible body.
 	klsBBox getSelectionBBox( void ) { return selectionBBox; };
 
+	// World-space bbox of everything the gate paints, pins and labels included.
+	klsBBox getWorldDrawBBox( void );
+
 	// Get a hotspot from its name, or nullptr if this gate has no such pin.
 	//
 	// Not hotspots[name]: on a miss that INSERTS a null and hands it back, and

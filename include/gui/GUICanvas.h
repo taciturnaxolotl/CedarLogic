@@ -114,6 +114,15 @@ enum DragState {
 // Engine-neutral rendering seam (Workstream G); defined in gui/render/.
 namespace cl { namespace render { class Scene; struct RenderStyle; struct Transform; } }
 
+// What the user says about the circuit on one page, for an exported image's title
+// block. Lives as long as the page does; it is not saved in the circuit file.
+enum class CircuitStatus { Unset, Working, NotWorking, NotTested };
+struct PageDetails {
+	CircuitStatus status = CircuitStatus::Unset;
+	wxString notes;
+	std::map<int, wxString> custom;   // by CustomTitleField::id; only values unlike the default
+};
+
 // Class GUICanvas, inherits from klsGLCanvas for basic scroll/zoom/viewport functionality
 //		all event handling is passed to this subclass in GL coordinates.
 //		GUICanvas handles all gate and wire manipulation.
@@ -153,6 +162,8 @@ public:
 	
 	// Clears the page
 	void clearCircuit();
+
+	PageDetails pageDetails;
 	
 	// Deletes the currently selected gates and wires
 	void deleteSelection();
@@ -160,11 +171,27 @@ public:
 	// Rotates the currently selected gates, gates being pasted, or gate being placed by 90 degrees
 	void rotateSelection();
 
+    // The size of an exported image, in pixels, and how much to widen its lines. It
+    // follows from the circuit and the export's options, never from the window.
+    struct ExportSize { int width, height; float strokeScale; };
+    ExportSize exportSize(const cl::render::RenderStyle& style, int resolution, float lineWeight);
+    // An SVG has no pixels, so its size only says how big to show it at first.
+    ExportSize svgSize(const cl::render::TitleBlock& block, float lineWeight);
+
     // Render the whole page into the engine-neutral Scene (Workstream G): fits
     // the circuit to a device-sized viewport, draws the grid, then every gate
     // and wire via their drawToScene(). Used by the headless Skia render path.
     void renderToScene(cl::render::Scene& scene, const cl::render::RenderStyle& style,
                        int deviceW, int deviceH);
+
+private:
+    // World units. `parts` are measured from (left, top), with y pointing down.
+    struct Shape {
+        float left, top, width, height;
+        std::vector<cl::render::Box> parts;
+    };
+    Shape measureCircuit();
+public:
 
     // Render at the live camera (pan/zoom) rather than the bbox fit -- the
     // on-screen path (G3). renderSkiaLive() paints it through Ganesh into the

@@ -10,7 +10,7 @@
 //             selection; hierarchy by line weight (buses heavier than nets), not
 //             hue; live signal state never reaches paper -- a printout is the
 //             static schematic (topology), not a snapshot of the running sim.
-//             A KiCad-style title block frames the page.
+//             A title block can go with it (see TitleBlock.h).
 //
 // This split is why unifying screen and export is not a recolored screenshot:
 // export has historically printed poorly in black-and-white because meaning was
@@ -23,9 +23,8 @@
 #ifndef CL_RENDER_RENDERSTYLE_H
 #define CL_RENDER_RENDERSTYLE_H
 
-#include <string>
-
 #include "Scene.h"
+#include "TitleBlock.h"
 
 namespace cl {
 namespace render {
@@ -36,29 +35,16 @@ enum class WireState { Low, High, HiZ, Unknown, Conflict };
 
 enum class GateKind { Generic, Input, Output, Junction, Label };
 
-// KiCad-style page frame: title, sheet, revision, date, author, sheet N of M.
-struct TitleBlock {
-	bool enabled;
-	std::string title;
-	std::string sheet;
-	std::string revision;
-	std::string date;
-	std::string author;
-	int sheetNumber;
-	int sheetCount;
-	TitleBlock()
-		: enabled(false), sheetNumber(1), sheetCount(1) {}
-};
-
 struct RenderStyle {
 	bool showGrid;        // print: false
+	bool showConnections; // the dots at the ends of wires; where wires join there is always one
 	bool showSelection;   // print: false (no hover/selection overlays)
 	bool showLiveState;   // print: false (no signal colors on paper)
 	bool colorOutput;     // print: false (black on white)
 	TitleBlock titleBlock;
 
 	RenderStyle()
-		: showGrid(true), showSelection(true),
+		: showGrid(true), showConnections(true), showSelection(true),
 		  showLiveState(true), colorOutput(true) {}
 
 	// Paint for a wire of the given state. On screen, color by state and widen

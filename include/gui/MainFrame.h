@@ -28,11 +28,13 @@
 #include "threadLogic.h"
 #include "GUICanvas.h"
 #include "FileLock.h"
+#include "render/RenderStyle.h"
 #include "GUICircuit.h"
 //#include "OscopeFrame.h"
 class OscopeFrame;
 #include "klsMiniMap.h"
 #include <functional>
+#include <map>
 #include <thread>
 #include <atomic>
 
@@ -46,6 +48,8 @@ enum
 	View_Oscope,
 	View_Gridline,
 	View_WireConn,
+
+	Edit_TitleBlock,
 	
     TIMER_ID,
     IDLETIMER_ID,
@@ -69,6 +73,8 @@ enum
 
 	ID_SIM_PUMP
 };
+
+struct ExportPicture;
 
 class MainFrame : public wxFrame {
 public:
@@ -115,6 +121,7 @@ public:
 	void OnViewGridline(wxCommandEvent& event);
 	void OnViewWireConn(wxCommandEvent& event);
 	void OnPreferences(wxCommandEvent& event);
+	void OnTitleBlockSettings(wxCommandEvent& event);
 	void OnPause(wxCommandEvent& event);
 	void OnStep(wxCommandEvent& event);
 	void OnZoomIn(wxCommandEvent& event);
@@ -183,7 +190,8 @@ public:
 	// built without WITH_SKIA.
 	bool renderToPngSkia(const wxString &path, int width, int height);
 	bool renderToSvgSkia(const wxString &path, int width, int height,
-	                     bool showGrid, bool noColor, float strokeScale = 1.0f);
+	                     bool showGrid, bool noColor, bool showConnections, float strokeScale = 1.0f,
+	                     const cl::render::TitleBlock& titleBlock = cl::render::TitleBlock());
 	bool renderToPdfSkia(const wxString &path, int width, int height,
 	                     bool showGrid, bool noColor);
 
@@ -227,9 +235,31 @@ public:
 
 	void PreGateDrag();
 
+	// The title block for the current page: what the user typed in the export dialog
+	// and what the app knows by itself.
+	// `typed` replaces what the app would fill in by itself.
+	cl::render::TitleBlock makeTitleBlock(
+		const std::map<cl::render::TitleFieldId, wxString>& typed) const;
+	// What the app fills in for a field; blank if it does not apply right now.
+	wxString automaticTitleValue(cl::render::TitleFieldId id) const;
+	// Let the user change the title block settings. False if they cancel.
+	bool editTitleBlockSettings(wxWindow* parent);
+
+	// How to draw an exported image.
+	struct ImageOptions {
+		bool grid, connections, color;
+		int resolution;     // times the size on screen
+		float lineWeight;   // thickens every line on top of that (1 = as on screen)
+	};
+	// What the export will look like in `format`: "png", "bmp" or "svg".
+	ExportPicture exportPicture(const wxString& format, const ImageOptions& options,
+	                            const cl::render::TitleBlock& block);
+	bool saveImage(const wxString& path, const ImageOptions& options, const cl::render::TitleBlock& block);
+
 	//Julian: Added to simplify exporting and copying to clipboard
-	// `lineWeight` thickens every line on top of the resolution multiplier (1 = as on screen).
-	wxBitmap getBitmap(bool withGrid, bool noColor = false, int multiplier = 2, float lineWeight = 1.0f);
+	// `within`, if given, is the size to fit it in instead.
+	wxBitmap getBitmap(const ImageOptions& options, const cl::render::TitleBlock& titleBlock,
+	                   wxSize within = wxDefaultSize);
 	
 private:
     // helper function - creates a new thread (but doesn't run it)

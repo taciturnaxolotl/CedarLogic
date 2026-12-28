@@ -10,6 +10,7 @@
 
 #include "MainApp.h"
 #include "MainFrame.h"
+#include "TitleBlockConfig.h"
 #include "wx/cmdline.h"
 #include "../version.h"
 #include <cstdlib>   // std::_Exit for the headless --render one-shot
@@ -456,7 +457,8 @@ bool MainApp::OnInit()
                                      /*showGrid=*/true, /*noColor=*/false)
             : renderSvg
             ? frame->renderToSvgSkia(renderOutput, renderW, renderH,
-                                     /*showGrid=*/true, /*noColor=*/false)
+                                     /*showGrid=*/true, /*noColor=*/false,
+                                     appConfig().appSettings.wireConnVisible)
             : frame->renderToPngSkia(renderOutput, renderW, renderH);
         // The PNG is written; exit immediately rather than tear down the (shown)
         // frame + autosave thread, which otherwise hangs this one-shot process.
@@ -613,6 +615,9 @@ void MainApp::loadSettings() {
 	conf->Read("WireConnVisible", &appConfig().appSettings.wireConnVisible, true);
 	conf->Read("GridlineVisible", &appConfig().appSettings.gridlineVisible, true);
 	conf->Read("RightClickRotate", &appConfig().appSettings.rightClickRotate, true);
+
+	loadTitleBlockSettings(*conf, appConfig().titleBlock);
+	loadExportSettings(*conf, appConfig().exporting);
 
 	placeMainFrame(s);
 }

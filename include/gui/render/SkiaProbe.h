@@ -46,6 +46,14 @@ bool skiaRenderToRGB(int width, int height,
                      const std::function<void(Scene&)>& draw,
                      unsigned char* outRgb, float strokeScale = 1.0f);
 
+// A drawing kept as shapes instead of pixels, the way an SVG has it. Paints the part of
+// it that starts at `left`, `top` into width*height*3 bytes as above, `zoom` times its
+// own size and with gray around its edges.
+typedef std::function<bool(int width, int height, double zoom, double left, double top,
+                           unsigned char* outRgb)> VectorPicture;
+VectorPicture skiaRecord(int width, int height, const std::function<void(Scene&)>& draw,
+                         float strokeScale);
+
 // Render a scene straight into the currently-bound window framebuffer via Skia's
 // Ganesh GL backend, then flush (the caller presents with SwapBuffers). `backend`
 // must be the one belonging to the canvas being painted, and that canvas's GL
