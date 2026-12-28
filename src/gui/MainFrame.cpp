@@ -1373,7 +1373,7 @@ void MainFrame::OnExportBitmap(wxCommandEvent& event) {
 
 		if (saveDialog.ShowModal() == wxID_OK) {
 			wxString path = saveDialog.GetPath();
-			wxString ext = path.SubString(path.find_last_of(".") + 1, path.length());
+			wxString ext = path.SubString(path.find_last_of(".") + 1, path.length()).Lower();
 
 			if (ext == "svg") {
 				// Vector SVG through the Scene seam (Skia) -- the same renderer
