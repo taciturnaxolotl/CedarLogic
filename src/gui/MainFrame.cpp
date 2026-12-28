@@ -1735,7 +1735,7 @@ bool MainFrame::renderToPngSkia(const wxString &path, int width, int height) {
 	// callback keeps Skia headers out of this TU (see SkiaProbe.h).
 	cl::render::RenderStyle style = cl::render::RenderStyle::screen();
 	return cl::render::skiaRenderToPng(
-		path.ToStdString().c_str(), width, height,
+		path.utf8_string().c_str(), width, height,
 		[canvas, &style, width, height](cl::render::Scene &scene) {
 			canvas->renderToScene(scene, style, width, height);
 		});
@@ -1973,7 +1973,7 @@ bool MainFrame::renderToSvgSkia(const wxString &path, int width, int height,
 	GUICanvas *canvas = currentCanvas;
 	cl::render::RenderStyle style = exportStyle(showGrid, noColor);
 	return cl::render::skiaRenderToSvg(
-		path.ToStdString().c_str(), width, height,
+		path.utf8_string().c_str(), width, height,
 		[canvas, &style, width, height](cl::render::Scene &scene) {
 			canvas->renderToScene(scene, style, width, height);
 		}, strokeScale);
@@ -1990,7 +1990,7 @@ bool MainFrame::renderToPdfSkia(const wxString &path, int width, int height,
 	GUICanvas *canvas = currentCanvas;
 	cl::render::RenderStyle style = exportStyle(showGrid, noColor);
 	return cl::render::skiaRenderToPdf(
-		path.ToStdString().c_str(), width, height,
+		path.utf8_string().c_str(), width, height,
 		[canvas, &style, width, height](cl::render::Scene &scene) {
 			canvas->renderToScene(scene, style, width, height);
 		});
