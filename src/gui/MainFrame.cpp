@@ -1533,6 +1533,10 @@ void MainFrame::saveSettings() {
 	conf->Write("WireConnVisible", settings.wireConnVisible);
 	conf->Write("GridlineVisible", settings.gridlineVisible);
 	conf->Write("RightClickRotate", settings.rightClickRotate);
+
+   // Save to disk immediately
+   // (previously app would close before wx could save)
+   conf->Flush();
 }
 
 void MainFrame::ResumeExecution() {
