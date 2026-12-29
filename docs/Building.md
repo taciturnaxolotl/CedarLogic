@@ -25,11 +25,8 @@ Building CedarLogic on Linux and Windows is possible. Doing so on MacOS should b
 2. Download Skia, the library CedarLogic draws with. You only need to do this once per clone:
 
    ```powershell
-   gh repo set-default origin
    task skia
    ```
-
-   If you cloned your own fork, use `upstream` instead of `origin`. Skia comes from the main repo's CI builds, which a personal fork usually doesn't have.
 
 3. Build and open CedarLogic. The first build takes a while, because it also builds wxWidgets:
 
