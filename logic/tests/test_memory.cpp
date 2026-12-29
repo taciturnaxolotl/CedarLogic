@@ -141,7 +141,9 @@ TEST_CASE("Intel HEX import validates the whole file before loading") {
 		IDType ram = loadIntelHex(c, ":02000004FFFFFC\n:02FFFF00ABCD88\n:00000001FF\n");
 		CHECK(c.getGateParameter(ram, "Address:4294967295") == "171");
 		CHECK(c.getGateParameter(ram, "Address:0") == "205");
-		CHECK(c.getGateParameter(ram, "Address:4294967296") == "0");
+		// unsigned long is 32 bits on Windows, so this address doesn't exist there.
+		if (sizeof(unsigned long) > 4)
+			CHECK(c.getGateParameter(ram, "Address:4294967296") == "0");
 	}
 	SUBCASE("start address records are ignored") {
 		IDType ram = loadIntelHex(c, ":0400000500001234B1\n:01000000AB54\n:00000001FF\n");
