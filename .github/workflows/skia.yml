@@ -4,11 +4,14 @@ name: Skia (build + cache)
 # Builds Skia once per platform with CedarLogic's exact feature set (GL + SVG +
 # PDF, static /MT on Windows) and caches the result so app builds restore it in
 # seconds instead of the ~20-40 min first build. This is deliberately NOT run on
-# every push: it triggers manually, or when the pinned milestone or the GN args
-# change.
+# every push: it triggers manually, every other month, or when the pinned
+# milestone or the GN args change.
 
 on:
   workflow_dispatch:
+  # Every other month, so `task skia` always finds a dist inside its 90 days.
+  schedule:
+    - cron: '17 6 1 */2 *'
   # Callable so consumers (ci.yml, release.yml) can depend on the dist directly instead
   # of fishing the artifact out of some earlier run: the dist is then produced in
   # the same run and can't be missing or expired. The build itself is skipped on
@@ -18,6 +21,10 @@ on:
       platforms:
         description: JSON list of the platforms to build
         type: string
+      retention-days:
+        description: How long to keep the dist; callers use it within their own run
+        type: number
+        default: 14
   push:
     paths:
       - '.github/workflows/skia.yml'
@@ -196,5 +203,6 @@ jobs:
         with:
           name: skia-${{ matrix.name }}
           path: skia-dist
-          retention-days: 14
+          # Inputs are empty outside workflow_call: those are the runs `task skia` reads.
+          retention-days: ${{ inputs.retention-days || 90 }}
           if-no-files-found: error

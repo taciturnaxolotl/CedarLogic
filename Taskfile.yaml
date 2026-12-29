@@ -27,6 +27,9 @@ tasks:
 
   skia:
     desc: Fetch a prebuilt Skia dist from CI (RUN=<id> or REF=<branch> to pin)
+    env:
+      # Forks have no Skia runs of their own.
+      GH_REPO: taciturnaxolotl/CedarLogic
     vars:
       PLATFORM: '{{if eq OS "darwin"}}macos{{else if eq OS "windows"}}windows{{else}}linux{{end}}'
       RUN: '{{.RUN | default ""}}'
@@ -35,7 +38,7 @@ tasks:
       - |
         rid="{{.RUN}}"
         if [ -z "$rid" ]; then
-          # Skia is rebuilt rarely and artifacts expire after 14 days, so the
+          # Skia is rebuilt rarely and artifacts expire after 90 days, so the
           # newest successful run is usually not one you can still download
           # from. Walk back until a run still has the artifact.
           #
