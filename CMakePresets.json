@@ -49,6 +49,7 @@
     {
       "name": "test",
       "configurePreset": "test",
+      "configuration": "Debug",
       "output": { "outputOnFailure": true },
       "execution": { "noTestsAction": "error", "stopOnFailure": false }
     },
