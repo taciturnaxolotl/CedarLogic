@@ -1389,18 +1389,13 @@ void GUICanvas::pasteBlockFromClipboard () {
 	while (thisGate != gateList.end()) {
 		GLPoint2f temp;
 		if ((thisGate->second)->isSelected()) {
-			if (ref) {
-				(thisGate->second)->getGLcoords(temp.x, temp.y);
-				float diffx = temp.x - minPoint.x, diffy = temp.y - minPoint.y;
-				double newMag = (diffx * diffx) + (diffy * diffy);
-				if (newMag < minMagnitude) {
-					minMagnitude = newMag;
-					gatecoord = temp;
-				}
-			} else {
-				(thisGate->second)->getGLcoords(gatecoord.x, gatecoord.y);
-				float diffx = gatecoord.x - minPoint.x, diffy = gatecoord.y - minPoint.y;
-				minMagnitude = (diffx * diffx) + (diffy * diffy);
+			(thisGate->second)->getGLcoords(temp.x, temp.y);
+			float diffx = temp.x - minPoint.x, diffy = temp.y - minPoint.y;
+			double newMag = (diffx * diffx) + (diffy * diffy);
+			// Ties go to the higher gate, so map order never decides.
+			if (!ref || newMag < minMagnitude || (newMag == minMagnitude && temp.y > gatecoord.y)) {
+				minMagnitude = newMag;
+				gatecoord = temp;
 				ref = true;
 			}
 		}
