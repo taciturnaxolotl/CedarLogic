@@ -16,5 +16,6 @@ TEST_CASE("the obsolete XML reader stops cleanly at EOF") {
 	std::fstream in(path, std::ios::in | std::ios::binary);
 	REQUIRE(in.good());
 	XMLParser parser(&in, false);
+	in.close(); // Windows won't delete a file that's still open
 	std::filesystem::remove(path);
 }
