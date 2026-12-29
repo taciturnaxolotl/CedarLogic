@@ -6,20 +6,48 @@ Building CedarLogic on Linux and Windows is possible. Doing so on MacOS should b
 
 ### Required Programs
 
-- [ ] [Visual Studio](https://visualstudio.microsoft.com/downloads/) 2015 or newer. Used to build and edit code.
-- [ ] [CMake](https://cmake.org/download/) used to generate Visual Studio build file from CMake cross-platform build definition.
-- [ ] [NSIS](https://nsis.sourceforge.io/Download) used to build installer
+- [ ] [Visual Studio](https://visualstudio.microsoft.com/downloads/) 2022 with the **Desktop development with C++** workload. The free Build Tools for Visual Studio are enough. Visual Studio Code alone is not.
+- [ ] [Git](https://git-scm.com/downloads)
+- [ ] [CMake](https://cmake.org/download/)
+- [ ] [Task](https://taskfile.dev/installation/), a recent version. Runs the build commands.
+- [ ] [GitHub CLI](https://cli.github.com/). Downloads Skia. Sign in once with `gh auth login`.
+- [ ] [NSIS](https://nsis.sourceforge.io/Download). Only needed to build the installer.
+
+### Build and Run CedarLogic
+
+1. [Clone](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) this repo and go into its folder:
+
+   ```powershell
+   git clone <repository URL>
+   cd CedarLogic
+   ```
+
+2. Download Skia, the library CedarLogic draws with. You only need to do this once per clone:
+
+   ```powershell
+   gh repo set-default origin
+   task skia
+   ```
+
+   If you cloned your own fork, use `upstream` instead of `origin`. Skia comes from the main repo's CI builds, which a personal fork usually doesn't have.
+
+3. Build and open CedarLogic. The first build takes a while, because it also builds wxWidgets:
+
+   ```powershell
+   task run
+   ```
+
+To work in Visual Studio, open `build\release\CedarLogic.sln`.
 
 ### Build CedarLogic Installer
 
-1. Go to the root of the CedarLogic git repo ([clone](https://www.git-scm.com/docs/git-clone) it if you haven't already).
+After building CedarLogic, run:
 
-2. Run `cmake -B build -A Win32`, note replacing `-A Win32` with `-G "Ninja Multi-Config"` makes building faster, but isn't officially supported
+```powershell
+cmake --build --preset release --target package
+```
 
-3. Run `cmake --build build --config Release --target package`
-
-4. There is now a CedarLogic installer executable in the `build` directory. If you run the installer, you will have the latest semi-stable version of CedarLogic installed. If you open `build\CedarLogic.sln` with
-Visual Studio you can work from there.
+The installer is created in `build\release`.
 
 ## Linux
 
