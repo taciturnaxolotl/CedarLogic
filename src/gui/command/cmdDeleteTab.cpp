@@ -6,7 +6,6 @@
 #include "wx/aui/auibook.h"
 #endif
 #include "GUICanvas.h"
-#include <algorithm>
 
 class guiGate;
 class guiWire;
@@ -54,7 +53,7 @@ bool cmdDeleteTab::Do() {
 	record(cmdList, new cmdDeleteSelection(gCircuit, gCanvas, gates, wires));
 
 	unsigned int canSize = canvases->size();
-	canvases->erase(std::remove(canvases->begin(), canvases->end(), gCanvas), canvases->end());
+	canvases->erase(canvases->begin() + canvasID);
 	if (canvasID < (canSize - 1)) {
 		for (unsigned int i = canvasID; i < canSize; i++) {
 			std::string text = "Page " + to_string(i);
